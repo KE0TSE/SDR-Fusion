@@ -23,11 +23,11 @@ import io.github.dsheirer.source.tuner.rtl.r8x.R8xEmbeddedTuner;
 import io.github.dsheirer.source.tuner.sdrplay.RspSampleRate;
 import io.github.dsheirer.source.tuner.sdrplay.RspTunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.RspTunerController;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.control.AgcMode;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.Rsp2AntennaSelection;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.RspDuoAmPort;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.RspDxAntenna;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.HdrModeBandwidth;
+import io.github.dsheirer.source.tuner.sdrplay.RspAgcMode;
+import io.github.dsheirer.source.tuner.sdrplay.rsp2.Rsp2AntennaSelection;
+import io.github.dsheirer.source.tuner.sdrplay.rspDuo.RspDuoAmPortSelection;
+import io.github.dsheirer.source.tuner.sdrplay.rspDx.RspDxAntennaSelection;
+import io.github.dsheirer.source.tuner.sdrplay.rspDx.HdrModeBandwidth;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1a.Rsp1aTunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1a.IControlRsp1a;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1b.Rsp1bTunerConfiguration;
@@ -210,7 +210,7 @@ final class TunerSettingDefinitions
             (h,c,v) -> ((RspTunerController<?>)h).getControlRsp().setGain(((RspTunerController<?>)h).getControlRsp().getLNA(), v)).range(20,59,1,"dB"));
         s.add(setting(RspTunerConfiguration.class, Integer.class, "lna", "LNA state", RspTunerConfiguration::getLNA, RspTunerConfiguration::setLNA,
             (h,c,v) -> ((RspTunerController<?>)h).getControlRsp().setGain(v, c.getBasebandGainReduction())).range(0,null,1,null));
-        s.add(setting(RspTunerConfiguration.class, AgcMode.class, "agc_mode", "AGC mode", RspTunerConfiguration::getAgcMode,
+        s.add(setting(RspTunerConfiguration.class, RspAgcMode.class, "agc_mode", "AGC mode", RspTunerConfiguration::getAgcMode,
             RspTunerConfiguration::setAgcMode, (h,c,v) -> ((RspTunerController<?>)h).getControlRsp().setAgcMode(v)));
         if(configuration instanceof Rsp1aTunerConfiguration)
         {
@@ -239,7 +239,7 @@ final class TunerSettingDefinitions
             Class<RspDuoTuner1Configuration> t = RspDuoTuner1Configuration.class;
             s.add(setting(t, Boolean.class, "rf_notch", "RF notch", RspDuoTuner1Configuration::isRfNotch, RspDuoTuner1Configuration::setRfNotch, (h,c,v) -> ((IControlRspDuo)rspControl(h)).setRfNotch(v)));
             s.add(setting(t, Boolean.class, "dab_notch", "DAB notch", RspDuoTuner1Configuration::isRfDabNotch, RspDuoTuner1Configuration::setRfDabNotch, (h,c,v) -> ((IControlRspDuo)rspControl(h)).setRfDabNotch(v)));
-            s.add(setting(t, RspDuoAmPort.class, "am_port", "AM port", RspDuoTuner1Configuration::getAmPort, RspDuoTuner1Configuration::setAmPort, (h,c,v) -> ((IControlRspDuoTuner1)rspControl(h)).setAmPort(v)));
+            s.add(setting(t, RspDuoAmPortSelection.class, "am_port", "AM port", RspDuoTuner1Configuration::getAmPort, RspDuoTuner1Configuration::setAmPort, (h,c,v) -> ((IControlRspDuoTuner1)rspControl(h)).setAmPort(v)));
             s.add(setting(t, Boolean.class, "am_notch", "AM notch", RspDuoTuner1Configuration::isAmNotch, RspDuoTuner1Configuration::setAmNotch, (h,c,v) -> ((IControlRspDuoTuner1)rspControl(h)).setAmNotch(v)));
             s.add(setting(t, Boolean.class, "external_reference", "External reference", RspDuoTuner1Configuration::isExternalReferenceOutput, RspDuoTuner1Configuration::setExternalReferenceOutput, (h,c,v) -> ((IControlRspDuo)rspControl(h)).setExternalReferenceOutput(v)).deviceScope());
         }
@@ -257,7 +257,7 @@ final class TunerSettingDefinitions
             s.add(setting(t, Boolean.class, "rf_notch", "RF notch", RspDxTunerConfiguration::isRfNotch, RspDxTunerConfiguration::setRfNotch, (h,c,v) -> ((IControlRspDx)rspControl(h)).setRfNotch(v)));
             s.add(setting(t, Boolean.class, "dab_notch", "DAB notch", RspDxTunerConfiguration::isRfDabNotch, RspDxTunerConfiguration::setRfDabNotch, (h,c,v) -> ((IControlRspDx)rspControl(h)).setRfDabNotch(v)));
             s.add(setting(t, Boolean.class, "bias_t", "Bias T", RspDxTunerConfiguration::isBiasT, RspDxTunerConfiguration::setBiasT, (h,c,v) -> ((IControlRspDx)rspControl(h)).setBiasT(v)));
-            s.add(setting(t, RspDxAntenna.class, "antenna", "Antenna", RspDxTunerConfiguration::getAntenna, RspDxTunerConfiguration::setAntenna, (h,c,v) -> ((IControlRspDx)rspControl(h)).setAntenna(v)));
+            s.add(setting(t, RspDxAntennaSelection.class, "antenna", "Antenna", RspDxTunerConfiguration::getAntenna, RspDxTunerConfiguration::setAntenna, (h,c,v) -> ((IControlRspDx)rspControl(h)).setAntenna(v)));
             s.add(setting(t, Boolean.class, "hdr_mode", "HDR mode", RspDxTunerConfiguration::isHdrMode, RspDxTunerConfiguration::setHdrMode, (h,c,v) -> ((IControlRspDx)rspControl(h)).setHighDynamicRange(v)));
             s.add(setting(t, HdrModeBandwidth.class, "hdr_bandwidth", "HDR bandwidth", RspDxTunerConfiguration::getHdrModeBandwidth, RspDxTunerConfiguration::setHdrModeBandwidth, (h,c,v) -> ((IControlRspDx)rspControl(h)).setHdrModeBandwidth(v)));
         }

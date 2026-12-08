@@ -21,14 +21,14 @@ package io.github.dsheirer.source.tuner.sdrplay.rspDuo;
 
 import io.github.dsheirer.source.tuner.TunerType;
 import io.github.dsheirer.source.tuner.sdrplay.RspTunerConfiguration;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.RspDuoAmPort;
+import io.github.dsheirer.source.tuner.sdrplay.rspDuo.RspDuoAmPortSelection;
 
 /**
  * RSPduo tuner 1 configuration
  */
 public class RspDuoTuner1Configuration extends RspTunerConfiguration
 {
-    private RspDuoAmPort mAmPort = RspDuoAmPort.PORT_2; //50-ohm port is default.
+    private RspDuoAmPortSelection mAmPort = RspDuoAmPortSelection.PORT_2; //50-ohm port is default.
     private boolean mAmNotch;
     private boolean mExternalReferenceOutput;
     private boolean mRfDabNotch;
@@ -123,7 +123,7 @@ public class RspDuoTuner1Configuration extends RspTunerConfiguration
     /**
      * AM port setting
      */
-    public RspDuoAmPort getAmPort()
+    public RspDuoAmPortSelection getAmPort()
     {
         return mAmPort;
     }
@@ -131,7 +131,7 @@ public class RspDuoTuner1Configuration extends RspTunerConfiguration
     /**
      * Sets the AM port
      */
-    public void setAmPort(RspDuoAmPort amPort)
+    public void setAmPort(RspDuoAmPortSelection amPort)
     {
         mAmPort = amPort;
     }

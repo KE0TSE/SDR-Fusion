@@ -51,7 +51,7 @@ public class RspTuner extends Tuner
     @Override
     public String getUniqueID()
     {
-        return getRspTunerController().getControlRsp().getDevice().getSerialNumber();
+        return getRspTunerController().getControlRsp().getDeviceInfo().getSerialNumber();
     }
 
     @Override
@@ -73,12 +73,12 @@ public class RspTuner extends Tuner
     {
         IControlRsp controlRsp = getRspTunerController().getControlRsp();
 
-        if(controlRsp == null || controlRsp.getDevice() == null)
+        if(controlRsp == null || !controlRsp.hasDevice())
         {
             return "RSP Tuner - Device Not Available";
         }
 
-        String base = controlRsp.getDevice().getDeviceType() + " SER:" + controlRsp.getDevice().getSerialNumber();
+        String base = controlRsp.getDeviceInfo().getDeviceType() + " SER:" + controlRsp.getDeviceInfo().getSerialNumber();
 
         if(controlRsp instanceof IControlRspDuoTuner1)
         {

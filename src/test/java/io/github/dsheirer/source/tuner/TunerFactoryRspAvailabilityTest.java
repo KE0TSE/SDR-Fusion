@@ -2,12 +2,9 @@ package io.github.dsheirer.source.tuner;
 
 import io.github.dsheirer.preference.source.RspDuoSelectionMode;
 import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
-import io.github.dsheirer.source.tuner.sdrplay.api.DeviceSelectionMode;
+import io.github.dsheirer.source.tuner.sdrplay.DeviceSelectionMode;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceStruct_v3_07;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceStruct_v3_08;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.IDeviceStruct;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDuoMode;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.TunerSelect;
 import java.lang.foreign.Arena;
@@ -20,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TunerFactoryRspAvailabilityTest
 {
     @Test
-    void bothNativeLayoutsPreserveCombinedAvailabilityAfterTheirInventoryArenaCloses()
+    void copiedInventoryPreservesCombinedAvailabilityAndSelectionRoles()
     {
         int modes = RspDuoMode.SINGLE_TUNER.getValue() | RspDuoMode.DUAL_TUNER.getValue() |
             RspDuoMode.MASTER.getValue();
@@ -105,32 +102,9 @@ class TunerFactoryRspAvailabilityTest
     /** Only native memory layout is exercised; no SDK library, device selection, or hardware is needed. */
     private static DeviceInfo snapshot(boolean legacy, int availableModes, TunerSelect tuners)
     {
-        try(Arena arena = Arena.ofConfined())
-        {
-            MemorySegment memory;
-            IDeviceStruct descriptor;
-            if(legacy)
-            {
-                memory = io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_DeviceT.allocate(arena);
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_DeviceT.SerNo(memory).setString(0, "duo");
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_DeviceT.hwVer(memory,
-                    (byte)DeviceType.RSPduo.getValue());
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_DeviceT.rspDuoMode(memory, availableModes);
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_DeviceT.tuner(memory, tuners.getValue());
-                descriptor = new DeviceStruct_v3_07(memory);
-            }
-            else
-            {
-                memory = io.github.dsheirer.source.tuner.sdrplay.api.v3_08.sdrplay_api_DeviceT.allocate(arena);
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_08.sdrplay_api_DeviceT.SerNo(memory).setString(0, "duo");
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_08.sdrplay_api_DeviceT.hwVer(memory,
-                    (byte)DeviceType.RSPduo.getValue());
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_08.sdrplay_api_DeviceT.rspDuoMode(memory, availableModes);
-                io.github.dsheirer.source.tuner.sdrplay.api.v3_08.sdrplay_api_DeviceT.tuner(memory, tuners.getValue());
-                descriptor = new DeviceStruct_v3_08(memory);
-            }
-            assertEquals(availableModes, descriptor.getRspDuoModeMask());
-            return new DeviceInfo(descriptor);
-        }
+        return new DeviceInfo(new io.github.dsheirer.sdrplay.DeviceInfo("duo",
+            io.github.dsheirer.sdrplay.RspModel.RSPDUO, 3,
+            io.github.dsheirer.sdrplay.Tuner.fromMask(tuners.getValue()),
+            io.github.dsheirer.sdrplay.RspDuoMode.fromMask(availableModes), 0, true));
     }
 }

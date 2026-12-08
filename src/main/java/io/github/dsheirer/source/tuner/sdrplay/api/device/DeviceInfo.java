@@ -19,7 +19,7 @@
 
 package io.github.dsheirer.source.tuner.sdrplay.api.device;
 
-import io.github.dsheirer.source.tuner.sdrplay.api.DeviceSelectionMode;
+import io.github.dsheirer.source.tuner.sdrplay.DeviceSelectionMode;
 import java.util.Objects;
 import org.apache.commons.lang3.Validate;
 
@@ -61,11 +61,20 @@ public class DeviceInfo
      * Alternate constructor where we get the parameters from a device structure.
      * @param deviceStruct containing device type and serial number values.
      */
-    public DeviceInfo(IDeviceStruct deviceStruct)
+    public DeviceInfo(io.github.dsheirer.sdrplay.DeviceInfo info)
     {
-        this(deviceStruct.getDeviceType(), deviceStruct.getSerialNumber(),
-            deviceStruct.getDeviceType() == DeviceType.RSPduo ? deviceStruct.getRspDuoModeMask() : 0,
-            deviceStruct.getDeviceType() == DeviceType.RSPduo ? deviceStruct.getTunerSelect() : TunerSelect.TUNER_BOTH);
+        this(DeviceType.fromValue(info.hardwareVersion()), info.serialNumber(),
+            info.rspDuoModes().stream().mapToInt(mode -> mode.code()).reduce(0, (a,b) -> a | b),
+            TunerSelect.fromValue(info.tuners().stream().mapToInt(tuner -> tuner.code()).reduce(0, (a,b) -> a | b)));
+        mNativeInfo = info;
+    }
+
+    private io.github.dsheirer.sdrplay.DeviceInfo mNativeInfo;
+
+    /** Current native inventory snapshot, never persisted as an identity. */
+    public io.github.dsheirer.sdrplay.DeviceInfo nativeInfo()
+    {
+        return java.util.Objects.requireNonNull(mNativeInfo, "A current SDRplay inventory snapshot is required");
     }
 
     /**
@@ -131,6 +140,7 @@ public class DeviceInfo
     {
         DeviceInfo copy = new DeviceInfo(mDeviceType, mSerialNumber, mAvailableRspDuoModeMask, mAvailableTuners);
         copy.mDeviceSelectionMode = mDeviceSelectionMode;
+        copy.mNativeInfo = mNativeInfo;
         return copy;
     }
 
@@ -139,10 +149,26 @@ public class DeviceInfo
      * @param deviceStruct to compare
      * @return true if the device type and serial number match.
      */
-    public boolean matches(IDeviceStruct deviceStruct)
+    public boolean matches(io.github.dsheirer.sdrplay.DeviceInfo info)
     {
-        return hasSerialNumber() && deviceStruct != null && getDeviceType().equals(deviceStruct.getDeviceType()) &&
-            getSerialNumber().equals(deviceStruct.getSerialNumber());
+        return info != null && hasSerialNumber() && getDeviceType() == DeviceType.fromValue(info.hardwareVersion()) &&
+            getSerialNumber().equals(info.serialNumber());
+    }
+
+    /** jSDRPlay selects by serial alone. Refuse ambiguous serials across every model before selecting. */
+    public DeviceInfo current(java.util.List<io.github.dsheirer.sdrplay.DeviceInfo> inventory)
+        throws io.github.dsheirer.source.tuner.sdrplay.RspException
+    {
+        String serial = io.github.dsheirer.source.tuner.manager.TunerIdentityResolver.serial(mSerialNumber);
+        if(serial.isEmpty())
+            throw new io.github.dsheirer.source.tuner.sdrplay.RspException("The SDRplay device has no usable serial number");
+        var matches = inventory.stream().filter(info -> serial.equals(
+            io.github.dsheirer.source.tuner.manager.TunerIdentityResolver.serial(info.serialNumber()))).toList();
+        if(matches.size() > 1)
+            throw new io.github.dsheirer.source.tuner.sdrplay.RspException("Multiple SDRplay devices share this serial number");
+        if(matches.size() != 1 || !matches(matches.getFirst()) || !matches.getFirst().valid())
+            throw new io.github.dsheirer.source.tuner.sdrplay.RspException("Device is not available - it may be in use by another application");
+        return new DeviceInfo(matches.getFirst());
     }
 
     @Override

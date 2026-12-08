@@ -23,7 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.github.dsheirer.source.tuner.configuration.TunerConfiguration;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.control.AgcMode;
+import io.github.dsheirer.source.tuner.sdrplay.RspAgcMode;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1.Rsp1TunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1a.Rsp1aTunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1b.Rsp1bTunerConfiguration;
@@ -53,7 +53,7 @@ public abstract class RspTunerConfiguration extends TunerConfiguration
     private RspSampleRate mRspSampleRate = DEFAULT_SINGLE_TUNER_SAMPLE_RATE;
     private int mLNA = 0;
     private int mBasebandGainReduction = 50;
-    private AgcMode mAgcMode = AgcMode.ENABLE;
+    private RspAgcMode mAgcMode = RspAgcMode.ENABLE;
 
     /**
      * Deserialization constructor
@@ -135,7 +135,7 @@ public abstract class RspTunerConfiguration extends TunerConfiguration
      * IF AGC mode
      * @return mode
      */
-    public AgcMode getAgcMode()
+    public RspAgcMode getAgcMode()
     {
         return mAgcMode;
     }
@@ -144,7 +144,7 @@ public abstract class RspTunerConfiguration extends TunerConfiguration
      * Sets the IF AGC mode
      * @param mode to set
      */
-    public void setAgcMode(AgcMode mode)
+    public void setAgcMode(RspAgcMode mode)
     {
         mAgcMode = mode;
     }

@@ -44,8 +44,9 @@ import io.github.dsheirer.source.tuner.configuration.TunerConfiguration;
 import io.github.dsheirer.source.tuner.configuration.TunerConfigurationManager;
 import io.github.dsheirer.source.tuner.recording.RecordingTunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
-import io.github.dsheirer.source.tuner.sdrplay.api.SDRPlayException;
-import io.github.dsheirer.source.tuner.sdrplay.api.SDRplay;
+import io.github.dsheirer.source.tuner.sdrplay.RspException;
+import io.github.dsheirer.sdrplay.SDRplay;
+import io.github.dsheirer.sdrplay.SDRplayException;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
 import io.github.dsheirer.source.tuner.usb.USBTunerController;
@@ -323,7 +324,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener
         //Shutdown SDRplay API instance
         if(mSDRplay != null && rescanStopped)
         {
-            mSDRplay.close();
+            try { mSDRplay.close(); } catch(SDRplayException failure) { mLog.warn("Unable to close SDRplay discovery session", failure); }
             mSDRplay = null;
         }
         else if(mSDRplay != null)
@@ -892,16 +893,15 @@ public class TunerManager implements IDiscoveredTunerStatusListener
         {
             // Keep this root API instance open even when there are no radios. Closing it can invalidate the
             // additional API instances used by running RSP tuners; later scans only refresh copied identities.
-            if(mSDRplay == null) mSDRplay = new SDRplay();
-            if(!mSDRplay.isAvailable()) return USB_RESCAN_UNAVAILABLE;
+            if(mSDRplay == null) mSDRplay = SDRplay.open();
             List<DiscoveredRspTuner> connected = new ArrayList<>();
             RspDuoSelectionMode duoSelectionMode = mUserPreferences.getTunerPreference().getRspDuoTunerMode();
-            for(DeviceInfo device: mSDRplay.getDeviceInfos())
+            for(DeviceInfo device: mSDRplay.devices().stream().map(DeviceInfo::new).toList())
                 connected.addAll(TunerFactory.getRspTuners(device, duoSelectionMode));
             mUsbRecoveryMonitor.recovered(apiIdentity);
             return reconcileIdentifiedRspTuners(connected, true, explicit);
         }
-        catch(SDRPlayException | RuntimeException | LinkageError failure)
+        catch(SDRplayException | RuntimeException | LinkageError failure)
         {
             mUsbRecoveryMonitor.failed(apiIdentity, 0);
             mLog.warn("Unable to get SDRplay tuner inventory; retaining existing tuners", failure);

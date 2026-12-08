@@ -21,8 +21,8 @@ package io.github.dsheirer.source.tuner.sdrplay.rspDx;
 
 import io.github.dsheirer.source.tuner.TunerType;
 import io.github.dsheirer.source.tuner.sdrplay.RspTunerConfiguration;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.HdrModeBandwidth;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.RspDxAntenna;
+import io.github.dsheirer.source.tuner.sdrplay.rspDx.HdrModeBandwidth;
+import io.github.dsheirer.source.tuner.sdrplay.rspDx.RspDxAntennaSelection;
 
 /**
  * RSPdx tuner configuration
@@ -33,7 +33,7 @@ public class RspDxTunerConfiguration extends RspTunerConfiguration
     private boolean mHdrMode = false;
     private boolean mRfNotch;
     private boolean mRfDabNotch;
-    private RspDxAntenna mAntenna = RspDxAntenna.ANTENNA_A;
+    private RspDxAntennaSelection mAntenna = RspDxAntennaSelection.ANTENNA_A;
     private HdrModeBandwidth mHdrModeBandwidth = HdrModeBandwidth.BANDWIDTH_1_700;
 
     /**
@@ -126,7 +126,7 @@ public class RspDxTunerConfiguration extends RspTunerConfiguration
     /**
      * Antenna setting
      */
-    public RspDxAntenna getAntenna()
+    public RspDxAntennaSelection getAntenna()
     {
         return mAntenna;
     }
@@ -134,7 +134,7 @@ public class RspDxTunerConfiguration extends RspTunerConfiguration
     /**
      * Sets the antenna.
      */
-    public void setAntenna(RspDxAntenna antenna)
+    public void setAntenna(RspDxAntennaSelection antenna)
     {
         mAntenna = antenna;
     }

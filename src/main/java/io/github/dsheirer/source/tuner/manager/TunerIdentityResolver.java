@@ -12,14 +12,14 @@ import java.util.Set;
 import java.util.UUID;
 
 /** Resolves observed hardware to unchanged saved receiver IDs; confined to the discovery worker. */
-final class TunerIdentityResolver
+public final class TunerIdentityResolver
 {
     record Observation(String family, String serial, String attachment, String legacyId,
                        String currentId, boolean running, boolean serialRequired) { }
     record Resolution(String id, String serial, boolean selectable) { }
     record Batch(List<Resolution> resolutions, List<TunerIdentityBinding> bindings) { }
 
-    static String serial(String value)
+    public static String serial(String value)
     {
         if(value == null) return "";
         String normalized = value.trim();

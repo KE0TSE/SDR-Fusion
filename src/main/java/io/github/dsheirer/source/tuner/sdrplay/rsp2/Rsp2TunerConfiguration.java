@@ -21,7 +21,7 @@ package io.github.dsheirer.source.tuner.sdrplay.rsp2;
 
 import io.github.dsheirer.source.tuner.TunerType;
 import io.github.dsheirer.source.tuner.sdrplay.RspTunerConfiguration;
-import io.github.dsheirer.source.tuner.sdrplay.api.parameter.tuner.Rsp2AntennaSelection;
+import io.github.dsheirer.source.tuner.sdrplay.rsp2.Rsp2AntennaSelection;
 
 /**
  * RSP2 tuner configuration

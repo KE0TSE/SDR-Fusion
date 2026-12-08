@@ -44,6 +44,12 @@ plugins {
 }
 
 repositories {
+    ivy {
+        url = 'https://github.com/DSheirer/jsdrplay/releases/download'
+        patternLayout { artifact 'v[revision]/[artifact]-[revision].[ext]' }
+        metadataSources { artifact() }
+        content { includeModule 'io.github.dsheirer', 'jsdrplay' }
+    }
     mavenCentral()
     maven { url = "https://jitpack.io" }
 }
@@ -161,6 +167,7 @@ processResources {
 }
 
 dependencies {
+    implementation 'io.github.dsheirer:jsdrplay:3.15.3'
     // JavaFX is used directly in public APIs and UI code, so declare it explicitly instead of
     // relying on a specific JDK distribution to bundle the modules.
     implementation "org.openjfx:javafx-base:${javafxVersion}:${currentJavafxPlatform}"

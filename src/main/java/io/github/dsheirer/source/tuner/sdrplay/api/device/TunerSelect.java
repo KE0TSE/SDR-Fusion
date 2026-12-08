@@ -19,17 +19,16 @@
 
 package io.github.dsheirer.source.tuner.sdrplay.api.device;
 
-import io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_h;
 
 /**
  * Tuner Select
  */
 public enum TunerSelect
 {
-    TUNER_1(sdrplay_api_h.sdrplay_api_Tuner_A(), "TUNER 1"),
-    TUNER_2(sdrplay_api_h.sdrplay_api_Tuner_B(), "TUNER 2"),
-    TUNER_BOTH(sdrplay_api_h.sdrplay_api_Tuner_Both(), "TUNER 1 & 2"),
-    NEITHER(sdrplay_api_h.sdrplay_api_Tuner_Neither(), "NEITHER");
+    TUNER_1(1, "TUNER 1"),
+    TUNER_2(2, "TUNER 2"),
+    TUNER_BOTH(3, "TUNER 1 & 2"),
+    NEITHER(0, "NEITHER");
 
     private int mValue;
     private String mDescription;

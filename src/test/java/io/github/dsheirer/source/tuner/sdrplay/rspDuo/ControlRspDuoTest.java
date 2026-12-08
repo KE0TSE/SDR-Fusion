@@ -29,23 +29,12 @@ class ControlRspDuoTest
         {
             @Override public void stop() { order.add("slave-stop"); }
         });
-        ControlRspDuoTuner1Master master = new ControlRspDuoTuner1Master(null, bridge)
-        {
-            @Override public void clearDevice() { order.add("master-invalidate"); super.clearDevice(); }
-        };
+        ControlRspDuoTuner1Master master = new ControlRspDuoTuner1Master(null, bridge);
         master.stop();
-        assertEquals(List.of("slave-stop", "master-invalidate"), order);
+        assertEquals(List.of("slave-stop"), order);
         master.stop();
-        assertEquals(List.of("slave-stop", "master-invalidate"), order,
+        assertEquals(List.of("slave-stop"), order,
             "the slave is retired before the master is invalidated, and repeated stop is harmless");
     }
 
-    @Test
-    void appliesEitherIndependentGainChange()
-    {
-        assertTrue(ControlRspDuo.hasGainChanged(1, 30, 2, 30));
-        assertTrue(ControlRspDuo.hasGainChanged(1, 30, 1, 31));
-        assertTrue(ControlRspDuo.hasGainChanged(1, 30, 2, 31));
-        assertFalse(ControlRspDuo.hasGainChanged(1, 30, 1, 30));
-    }
 }

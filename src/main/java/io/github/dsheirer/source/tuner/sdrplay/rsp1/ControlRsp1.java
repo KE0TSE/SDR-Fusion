@@ -1,6 +1,6 @@
 /*
  * *****************************************************************************
- * Copyright (C) 2014-2024 Dennis Sheirer
+ * Copyright (C) 2014-2026 Dennis Sheirer
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,30 +19,33 @@
 
 package io.github.dsheirer.source.tuner.sdrplay.rsp1;
 
+import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
+import io.github.dsheirer.sdrplay.Rsp1Device;
 import io.github.dsheirer.source.tuner.sdrplay.ControlRsp;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp1Device;
 
 /**
  * Control wrapper for an RSP1 Device
  */
 public class ControlRsp1 extends ControlRsp<Rsp1Device> implements IControlRsp1
 {
+
     /**
      * Constructs an instance
-     * @param device for the device
+     * @param deviceInfo for the device
      */
-    public ControlRsp1(Rsp1Device device)
+    public ControlRsp1(DeviceInfo deviceInfo)
     {
-        super(device);
+        super(deviceInfo, Rsp1Device.class);
     }
 
     /**
-     * Maximum LNA index value from the API section 5 Gain Reduction Table for the RSP1.
+     * Maximum LNA index value as determined by frequency range using the API section 5. Gain Reduction Table values.
      * @return maximum (valid) LNA index value.
      */
     @Override
     public int getMaximumLNASetting()
     {
+        // RSP1 has four hardware states, unlike the newer RSP models.
         return 3;
     }
 }

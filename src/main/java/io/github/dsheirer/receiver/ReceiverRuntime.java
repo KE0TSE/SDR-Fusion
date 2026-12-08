@@ -212,7 +212,7 @@ public final class ReceiverRuntime implements AutoCloseable
         mApplicationLog = new ApplicationLog(mPreferences);
         mApplicationLog.start();
         //Load before TunerManager initializes generated SDRplay native bindings.
-        if(SDRPlayLibraryHelper.LOADED) LOGGER.info("SDRPlay API native library preemptively loaded");
+        if(SDRPlayLibraryHelper.LOADED) LOGGER.info("SDRplay API native library available");
         ThreadPool.logSettings();
 
         mActivity = new ReceiverActivityService(mPreferences);

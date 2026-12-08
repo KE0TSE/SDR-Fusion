@@ -48,18 +48,10 @@ import io.github.dsheirer.source.tuner.rtl.r8x.r828d.R828DEmbeddedTuner;
 import io.github.dsheirer.source.tuner.rtl.r8x.r828d.R828DTunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
 import io.github.dsheirer.source.tuner.sdrplay.RspTuner;
-import io.github.dsheirer.source.tuner.sdrplay.api.DeviceSelectionMode;
-import io.github.dsheirer.source.tuner.sdrplay.api.SDRPlayException;
-import io.github.dsheirer.source.tuner.sdrplay.api.SDRplay;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.Device;
+import io.github.dsheirer.source.tuner.sdrplay.DeviceSelectionMode;
+import io.github.dsheirer.source.tuner.sdrplay.RspException;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp1Device;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp1aDevice;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp1bDevice;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp2Device;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDuoDevice;
-import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDxDevice;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDuoMode;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.TunerSelect;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1.ControlRsp1;
@@ -196,165 +188,39 @@ public class TunerFactory
      * @param deviceInfo to match
      * @param tunerErrorListener to monitor the tuner's status
      * @return constructed RSP tuner instance
-     * @throws SDRPlayException if the device is not available or is not supported
+     * @throws RspException if the device is not available or is not supported
      */
-    public static RspTuner getRspTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener)
-            throws SDRPlayException
+    public static RspTuner getRspTuner(DeviceInfo info, ITunerErrorListener listener) throws RspException
     {
-        return getRspTuner(deviceInfo, tunerErrorListener, SDRplay.createDeviceSession());
+        return createRspTuner(info, listener, null);
     }
 
-    static RspTuner getRspTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener, SDRplay api)
-            throws SDRPlayException
+    public static RspTuner getRspDuoTuner(DeviceInfo info, ITunerErrorListener listener,
+                                         MasterSlaveBridge bridge) throws RspException
     {
-        try
-        {
-            return createRspTuner(deviceInfo, tunerErrorListener, api);
-        }
-        catch(SDRPlayException | RuntimeException | Error failure)
-        {
-            releaseUnusedRspApi(api, failure);
-            throw failure;
-        }
+        return createRspTuner(info, listener, bridge);
     }
 
-    private static RspTuner createRspTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener, SDRplay api)
-            throws SDRPlayException
+    private static RspTuner createRspTuner(DeviceInfo info, ITunerErrorListener listener,
+                                          MasterSlaveBridge bridge) throws RspException
     {
-        if(api.isAvailable())
+        io.github.dsheirer.source.tuner.sdrplay.RspTunerController<?> controller = switch(info.getDeviceType())
         {
-            Device device = api.getDevice(deviceInfo);
-
-            switch(device.getDeviceType())
+            case RSP1 -> new Rsp1TunerController(new ControlRsp1(info), listener);
+            case RSP1A -> new Rsp1aTunerController(new ControlRsp1a(info), listener);
+            case RSP1B -> new Rsp1bTunerController(new ControlRsp1b(info), listener);
+            case RSP2 -> new Rsp2TunerController(new ControlRsp2(info), listener);
+            case RSPdx, RSPdxR2 -> new RspDxTunerController(new ControlRspDx(info), listener);
+            case RSPduo -> switch(info.getDeviceSelectionMode())
             {
-                case RSP1:
-                    if(device instanceof Rsp1Device rsp1Device)
-                    {
-                        IControlRsp1 controlRsp1 = new ControlRsp1(rsp1Device);
-                        Rsp1TunerController rsp1TunerController = new Rsp1TunerController(controlRsp1, tunerErrorListener);
-                        return new RspTuner(rsp1TunerController, tunerErrorListener);
-                    }
-                    break;
-                case RSP1A:
-                    if(device instanceof Rsp1aDevice rsp1aDevice)
-                    {
-                        IControlRsp1a controlRsp1a = new ControlRsp1a(rsp1aDevice);
-                        Rsp1aTunerController rsp1aTunerController = new Rsp1aTunerController(controlRsp1a, tunerErrorListener);
-                        return new RspTuner(rsp1aTunerController, tunerErrorListener);
-                    }
-                    break;
-                case RSP1B:
-                    if(device instanceof Rsp1bDevice rsp1bDevice)
-                    {
-                        IControlRsp1b controlRsp1b = new ControlRsp1b(rsp1bDevice);
-                        Rsp1bTunerController rsp1bTunerController = new Rsp1bTunerController(controlRsp1b, tunerErrorListener);
-                        return new RspTuner(rsp1bTunerController, tunerErrorListener);
-                    }
-                    break;
-                case RSP2:
-                    if(device instanceof Rsp2Device rsp2Device)
-                    {
-                        IControlRsp2 controlRsp2 = new ControlRsp2(rsp2Device);
-                        Rsp2TunerController rsp2TunerController = new Rsp2TunerController(controlRsp2, tunerErrorListener);
-                        return new RspTuner(rsp2TunerController, tunerErrorListener);
-                    }
-                    break;
-                case RSPdx:
-                case RSPdxR2:
-                    if(device instanceof RspDxDevice rspDxDevice)
-                    {
-                        IControlRspDx controlRspDx = new ControlRspDx(rspDxDevice);
-                        RspDxTunerController rspDxTunerController = new RspDxTunerController(controlRspDx, tunerErrorListener);
-                        return new RspTuner(rspDxTunerController, tunerErrorListener);
-                    }
-                    break;
-                case RSPduo:
-                    if(device instanceof RspDuoDevice rspDuoDevice)
-                    {
-                        switch(deviceInfo.getDeviceSelectionMode())
-                        {
-                            case SINGLE_TUNER_1:
-                                IControlRspDuoTuner1 controlRspDuoTuner1 = new ControlRspDuoTuner1Single(rspDuoDevice);
-                                RspDuoTuner1Controller rspDuoTuner1Controller = new RspDuoTuner1Controller(controlRspDuoTuner1, tunerErrorListener);
-                                return new RspTuner(rspDuoTuner1Controller, tunerErrorListener);
-                            case SINGLE_TUNER_2:
-                                IControlRspDuoTuner2 controlRspDuoTuner2 = new ControlRspDuoTuner2Single(rspDuoDevice);
-                                RspDuoTuner2Controller rspDuoTuner2Controller = new RspDuoTuner2Controller(controlRspDuoTuner2, tunerErrorListener);
-                                return new RspTuner(rspDuoTuner2Controller, tunerErrorListener);
-                            default:
-                                throw new SDRPlayException("This method only supports RSPduo single tuner configurations");
-                        }
-                    }
-                    break;
-                default:
-                    mLog.warn("Unrecognized SDRplay RSP Device Type: " + device.getDeviceType() + " SER#: " + device.getSerialNumber());
-                    break;
-            }
-        }
-
-        throw new SDRPlayException("Unable to obtain RSP tuner");
-    }
-
-    /**
-     * Locates the matching RSP device described by the device info object and creates an RSP tuner instance.
-     * @param deviceInfo to match
-     * @param tunerErrorListener to monitor the tuner's status
-     * @param bridge to link master/slave instances together
-     * @return constructed RSP tuner instance
-     * @throws SDRPlayException if the device is not available or is not supported
-     */
-    public static RspTuner getRspDuoTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener,
-                                         MasterSlaveBridge bridge) throws SDRPlayException
-    {
-        return getRspDuoTuner(deviceInfo, tunerErrorListener, bridge, SDRplay.createDeviceSession());
-    }
-
-    static RspTuner getRspDuoTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener,
-                                  MasterSlaveBridge bridge, SDRplay api) throws SDRPlayException
-    {
-        try
-        {
-            return createRspDuoTuner(deviceInfo, tunerErrorListener, bridge, api);
-        }
-        catch(SDRPlayException | RuntimeException | Error failure)
-        {
-            releaseUnusedRspApi(api, failure);
-            throw failure;
-        }
-    }
-
-    private static RspTuner createRspDuoTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener,
-                                            MasterSlaveBridge bridge, SDRplay api) throws SDRPlayException
-    {
-        if(api.isAvailable())
-        {
-            Device device = api.getDevice(deviceInfo);
-
-            if(device.getDeviceType() == DeviceType.RSPduo && device instanceof RspDuoDevice rspDuoDevice)
-            {
-                switch(deviceInfo.getDeviceSelectionMode())
-                {
-                    case MASTER_TUNER_1:
-                        IControlRspDuoTuner1 controlRspDuoTuner1 = new ControlRspDuoTuner1Master(rspDuoDevice, bridge);
-                        RspDuoTuner1Controller rspDuoTuner1Controller = new RspDuoTuner1Controller(controlRspDuoTuner1, tunerErrorListener);
-                        return new RspTuner(rspDuoTuner1Controller, tunerErrorListener);
-                    case SLAVE_TUNER_2:
-                        IControlRspDuoTuner2 controlRspDuoTuner2 = new ControlRspDuoTuner2Slave(rspDuoDevice, bridge);
-                        RspDuoTuner2Controller rspDuoTuner2Controller = new RspDuoTuner2Controller(controlRspDuoTuner2, tunerErrorListener);
-                        return new RspTuner(rspDuoTuner2Controller, tunerErrorListener);
-                    default:
-                        throw new SDRPlayException("This method only supports RSPduo single tuner configurations");
-                }
-            }
-        }
-
-        throw new SDRPlayException("Unable to obtain RSPduo tuner");
-    }
-
-    private static void releaseUnusedRspApi(SDRplay api, Throwable failure)
-    {
-        try { api.releaseUnusedResources(); }
-        catch(RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+                case SINGLE_TUNER_1 -> new RspDuoTuner1Controller(new ControlRspDuoTuner1Single(info), listener);
+                case SINGLE_TUNER_2 -> new RspDuoTuner2Controller(new ControlRspDuoTuner2Single(info), listener);
+                case MASTER_TUNER_1 -> new RspDuoTuner1Controller(new ControlRspDuoTuner1Master(info, bridge), listener);
+                case SLAVE_TUNER_2 -> new RspDuoTuner2Controller(new ControlRspDuoTuner2Slave(info, bridge), listener);
+            };
+            default -> throw new RspException("Unsupported SDRplay model: " + info.getDeviceType());
+        };
+        return new RspTuner(controller, listener);
     }
 
     /**

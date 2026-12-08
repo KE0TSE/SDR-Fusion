@@ -1,8 +1,7 @@
 package io.github.dsheirer.source.tuner;
 
-import io.github.dsheirer.source.tuner.sdrplay.api.SDRplay;
+import io.github.dsheirer.sdrplay.SDRplay;
 import io.github.dsheirer.source.tuner.sdrplay.api.SDRPlayLibraryHelper;
-import io.github.dsheirer.source.tuner.sdrplay.api.Status;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -59,18 +58,18 @@ public final class TunerHardwareDiscovery
             @Override public SDRPlayLibraryHelper.LoadState availability() { return SDRPlayLibraryHelper.LOAD_STATE; }
             @Override public SdrplaySession open() throws Exception
             {
-                SDRplay api = new SDRplay();
+                SDRplay api = SDRplay.open();
                 return new SdrplaySession()
                 {
-                    @Override public boolean isAvailable() { return api.isAvailable(); }
+                    @Override public boolean isAvailable() { return true; }
                     @Override public List<Detected> devices() throws Exception
                     {
-                        return api.getDeviceInfos().stream().map(info ->
-                            new Detected(info.getDeviceType().toString(), info.getSerialNumber())).toList();
+                        return api.devices().stream().map(info ->
+                            new Detected(info.model().displayName(), info.serialNumber())).toList();
                     }
                     @Override public void close() throws Exception
                     {
-                        if(api.close() == Status.FAIL) throw new IllegalStateException("SDRplay API close failed");
+                        api.close();
                     }
                 };
             }

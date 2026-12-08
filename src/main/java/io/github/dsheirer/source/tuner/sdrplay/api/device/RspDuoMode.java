@@ -19,18 +19,17 @@
 
 package io.github.dsheirer.source.tuner.sdrplay.api.device;
 
-import io.github.dsheirer.source.tuner.sdrplay.api.v3_07.sdrplay_api_h;
 
 /**
  * RSP-Duo Mode
  */
 public enum RspDuoMode
 {
-    SINGLE_TUNER(sdrplay_api_h.sdrplay_api_RspDuoMode_Single_Tuner(), "SINGLE TUNER"),
-    DUAL_TUNER(sdrplay_api_h.sdrplay_api_RspDuoMode_Dual_Tuner(), "DUAL TUNER"),
-    MASTER(sdrplay_api_h.sdrplay_api_RspDuoMode_Master(), "MASTER"),
-    SLAVE(sdrplay_api_h.sdrplay_api_RspDuoMode_Slave(), "SLAVE"),
-    UNKNOWN(sdrplay_api_h.sdrplay_api_RspDuoMode_Unknown(), "UNKNOWN");
+    SINGLE_TUNER(1, "SINGLE TUNER"),
+    DUAL_TUNER(2, "DUAL TUNER"),
+    MASTER(4, "MASTER"),
+    SLAVE(8, "SLAVE"),
+    UNKNOWN(0, "UNKNOWN");
 
     private int mValue;
     private String mDescription;

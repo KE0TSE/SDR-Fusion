@@ -21,20 +21,11 @@ package io.github.dsheirer.source.tuner.sdrplay.api;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.function.Predicate;
 import org.apache.commons.lang3.SystemUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Helper utility to load the SDRPlay API native library into the VM.
- *
- * Note: the jextract auto-generated code attempts to load the native library by simple library name without any path
- * information.  On Windows this can fail because the API library is not installed in the normal Windows library location
- * and for some reason the system library VM option with the specific location that is passed in as an argument on
- * the command line doesn't help the system loader to resolve the library path.  So, we preemptively load the library
- * here.
- */
+/** Optional-support status for discovery. jSDRPlay owns native loading and API connections. */
 public class SDRPlayLibraryHelper
 {
     private SDRPlayLibraryHelper()
@@ -43,85 +34,34 @@ public class SDRPlayLibraryHelper
     }
 
     private static final Logger mLog = LoggerFactory.getLogger(SDRPlayLibraryHelper.class);
-    private static final String SDRPLAY_API_LIBRARY_NAME = "sdrplay_api";
     private static final String SDRPLAY_API_PATH_LINUX = "/usr/local/lib/libsdrplay_api.so";
     private static final String SDRPLAY_API_PATH_MAC_OS = "/usr/local/lib/libsdrplay_api.dylib";
     private static final String SDRPLAY_API_PATH_MAC_OS_ALTERNATE = "/usr/local/lib/libsdrplay_api.so";
 
     public static final boolean LOADED;
-    public static final boolean LOADED_FROM_PATH;
     public static final Path LIBRARY_PATH;
     public static final LoadState LOAD_STATE;
 
     /** Missing optional support is different from an installed library that could not be loaded. */
     public enum LoadState { AVAILABLE, NOT_INSTALLED, LOAD_FAILED }
 
-    interface LibraryLoader
-    {
-        void loadLibrary(String name);
-        void load(String path);
-    }
-
-    record LoadResult(LoadState state, boolean fromPath) {}
-
     static
     {
         Path libraryPath = resolveSDRplayLibraryPath();
         LIBRARY_PATH = libraryPath != null ? libraryPath : Path.of("");
-        LoadResult result = load(libraryPath, Files::isRegularFile, new LibraryLoader()
-        {
-            @Override public void loadLibrary(String name) { System.loadLibrary(name); }
-            @Override public void load(String path) { System.load(path); }
-        });
-        LOAD_STATE = result.state();
-        LOADED = LOAD_STATE == LoadState.AVAILABLE;
-        LOADED_FROM_PATH = result.fromPath();
-    }
-
-    /** Testable loading policy; this loads the library only, never opens the API or a radio. */
-    static LoadResult load(Path libraryPath, Predicate<Path> isFile, LibraryLoader loader)
-    {
+        LoadState state;
         try
         {
-            loader.loadLibrary(SDRPLAY_API_LIBRARY_NAME);
-            mLog.info("SDRPlay API library loaded by name [" + SDRPLAY_API_LIBRARY_NAME + "]");
-            return new LoadResult(LoadState.AVAILABLE, false);
+            io.github.dsheirer.sdrplay.SDRplay.libraryLocation();
+            state = LoadState.AVAILABLE;
         }
-        catch(UnsatisfiedLinkError | SecurityException failure)
+        catch(io.github.dsheirer.sdrplay.SDRplayException | LinkageError failure)
         {
-            if(libraryPath != null && isFile.test(libraryPath))
-            {
-                try
-                {
-                    loader.load(libraryPath.toString());
-                    mLog.info("SDRPlay API library loaded by path [" + libraryPath + "]");
-                    return new LoadResult(LoadState.AVAILABLE, true);
-                }
-                catch(UnsatisfiedLinkError | SecurityException pathFailure)
-                {
-                    mLog.warn("SDRPlay API native library was found but could not be loaded from [" + libraryPath + "]");
-                    mLog.debug("SDRPlay API native library load failure", pathFailure);
-                    return new LoadResult(LoadState.LOAD_FAILED, false);
-                }
-            }
-            else if(isMissingLibrary(failure))
-            {
-                mLog.info("SDRplay support is not installed; it is only needed for SDRplay RSP radios.");
-                return new LoadResult(LoadState.NOT_INSTALLED, false);
-            }
-            else
-            {
-                mLog.warn("SDRplay support could not be loaded. Check the SDRplay API installation.");
-                mLog.debug("SDRPlay API native library load failure", failure);
-                return new LoadResult(LoadState.LOAD_FAILED, false);
-            }
+            state = libraryPath != null && Files.isRegularFile(libraryPath) ?
+                LoadState.LOAD_FAILED : LoadState.NOT_INSTALLED;
         }
-    }
-
-    private static boolean isMissingLibrary(Throwable failure)
-    {
-        return failure instanceof UnsatisfiedLinkError && failure.getMessage() != null &&
-            failure.getMessage().startsWith("no " + SDRPLAY_API_LIBRARY_NAME + " in java.library.path");
+        LOAD_STATE = state;
+        LOADED = state == LoadState.AVAILABLE;
     }
 
     /**
