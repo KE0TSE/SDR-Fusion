@@ -63,6 +63,7 @@ public final class SdrTrunkDatabaseStartup
             io.github.dsheirer.database.settings.ReceiverSettingsSchema.initializeMissing(configuration);
             io.github.dsheirer.database.settings.ReceiverNicknameSchema.initializeMissing(configuration);
             io.github.dsheirer.database.settings.EncryptionKeySchema.initializeMissing(configuration);
+            io.github.dsheirer.database.settings.TunerIdentitySettingsSchema.initializeMissing(configuration);
             ConfigurationHistorySchema.setIdentity(configuration, ConfigurationHistorySchema.CONFIGURATION_ROLE, pairId);
             setMetadata(configuration, DatabaseFormatCatalog.FORMAT_VERSION_KEY,
                 Integer.toString(DatabaseFormatCatalog.CURRENT_VERSION));

@@ -49,6 +49,7 @@ import io.github.dsheirer.source.tuner.sdrplay.api.SDRplay;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
 import io.github.dsheirer.source.tuner.usb.USBTunerController;
+import io.github.dsheirer.source.tuner.usb.UsbTunerSerialProbe;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -133,7 +134,6 @@ public class TunerManager implements IDiscoveredTunerStatusListener
         return thread;
     });
     private SDRplay mSDRplay;
-
     /**
      * Constructs an instance
      * @param userPreferences for preferences
@@ -563,6 +563,23 @@ public class TunerManager implements IDiscoveredTunerStatusListener
                 {
                     DiscoveredUSBTuner tuner = new DiscoveredUSBTuner(tunerClass, LibUsb.getBusNumber(device), getPortAddress(device));
                     tuner.setDeviceAddress(LibUsb.getDeviceAddress(device));
+                    if(serialFamily(tunerClass))
+                    {
+                        DiscoveredUSBTuner running = mDiscoveredTunerRegistry.snapshot().stream()
+                            .filter(known -> known instanceof DiscoveredUSBTuner usb && usb.isSameAttachment(tuner) &&
+                                usb.hasTuner() && usb.isAvailable())
+                            .map(known -> (DiscoveredUSBTuner)known).findFirst().orElse(null);
+                        UsbTunerSerialProbe.Result identity;
+                        if(running != null)
+                        {
+                            String serial = running.hardwareSerial();
+                            if(!running.identityReadComplete())
+                                serial = UsbTunerSerialProbe.cachedSerial(running.getTuner().getTunerController());
+                            identity = new UsbTunerSerialProbe.Result(serial, true);
+                        }
+                        else identity = UsbTunerSerialProbe.readSerial(tunerClass, device);
+                        tuner.observeIdentity(identity.serial(), identity.complete());
+                    }
                     discovered.add(tuner);
                 }
             }
@@ -578,7 +595,123 @@ public class TunerManager implements IDiscoveredTunerStatusListener
             if(listed) LibUsb.freeDeviceList(deviceList, true);
         }
         // An incomplete inventory is never evidence that an existing radio was disconnected.
-        return reconcileUsbTuners(discovered, complete, explicit);
+        return reconcileIdentifiedUsbTuners(discovered, complete, explicit);
+    }
+
+    private static boolean serialFamily(TunerClass family)
+    {
+        return family == TunerClass.AIRSPY || family == TunerClass.AIRSPY_HF || family == TunerClass.RTL2832;
+    }
+
+    /** Identity reads finish before settings, startup, and registry publication. */
+    int reconcileIdentifiedUsbTuners(List<DiscoveredUSBTuner> connected, boolean complete, boolean explicit)
+    {
+        if(!complete) return USB_RESCAN_FAILED;
+        List<DiscoveredUSBTuner> usable = new ArrayList<>();
+        List<DiscoveredUSBTuner> identified = new ArrayList<>();
+        List<TunerIdentityResolver.Observation> observations = new ArrayList<>();
+        for(DiscoveredUSBTuner candidate: connected)
+        {
+            if(!serialFamily(candidate.getTunerClass())) { usable.add(candidate); continue; }
+            if(!candidate.identityReadComplete())
+            {
+                // An unreadable unit may share the serial of another attachment. A partial identity
+                // inventory cannot establish uniqueness or transfer saved ownership safely.
+                return USB_RESCAN_FAILED;
+            }
+            DiscoveredUSBTuner known = mDiscoveredTunerRegistry.snapshot().stream()
+                .filter(value -> value instanceof DiscoveredUSBTuner usb && usb.isSameAttachment(candidate))
+                .map(value -> (DiscoveredUSBTuner)value).findFirst().orElse(null);
+            // A verified changed serial is a different physical radio even if the OS reused its address.
+            boolean sameIdentity = known != null && (known.hardwareSerial().isEmpty() ||
+                known.hardwareSerial().equals(candidate.hardwareSerial()));
+            observations.add(new TunerIdentityResolver.Observation(candidate.getTunerClass().name(), candidate.hardwareSerial(),
+                candidate.attachmentIdentity(), candidate.attachmentIdentity(), sameIdentity ? known.getId() : null,
+                sameIdentity && known.hasTuner() && known.isAvailable(), false));
+            identified.add(candidate);
+        }
+        if(!mTunerConfigurationManager.isIdentityBindingsAvailable())
+        {
+            return USB_RESCAN_FAILED;
+        }
+        var batch = TunerIdentityResolver.resolve(observations, mTunerConfigurationManager.getIdentityBindings());
+        try { mTunerConfigurationManager.setIdentityBindings(batch.bindings()); }
+        catch(RuntimeException failure)
+        {
+            mLog.error("Unable to save USB tuner identities; keeping existing radios unchanged and blocking new ownership", failure);
+            return USB_RESCAN_FAILED;
+        }
+        for(int index = 0; index < identified.size(); index++)
+        {
+            DiscoveredUSBTuner candidate = identified.get(index);
+            var identity = batch.resolutions().get(index);
+            candidate.bindIdentity(identity.id(), identity.serial());
+            usable.add(candidate);
+        }
+        int result = reconcileUsbTuners(usable, true, explicit);
+        return result;
+    }
+
+    private static String rspIdentityFamily(DiscoveredRspTuner tuner)
+    {
+        String family = "RSP/" + tuner.getDeviceType().name();
+        if(tuner.getDeviceType() == DeviceType.RSPduo)
+            family += switch(tuner.getDeviceInfo().getDeviceSelectionMode())
+            {
+                case SINGLE_TUNER_2, SLAVE_TUNER_2 -> "/2";
+                default -> "/1";
+            };
+        return family;
+    }
+
+    int reconcileIdentifiedRspTuners(List<DiscoveredRspTuner> connected, boolean complete, boolean explicit)
+    {
+        if(!complete) return USB_RESCAN_FAILED;
+        if(!mTunerConfigurationManager.isIdentityBindingsAvailable())
+        {
+            return USB_RESCAN_FAILED;
+        }
+        // The SDK removes selected radios from its available inventory, including selections made by this
+        // process. Count our owned radios as well: one available descriptor with an owned radio's serial is
+        // another physical radio, not evidence that the owned runtime was enumerated again. RSPduo slave-only
+        // availability is projected as tuner 2 before this step, independently of its selected master.
+        List<DiscoveredRspTuner> owned = mDiscoveredTunerRegistry.snapshot().stream()
+            .filter(value -> value instanceof DiscoveredRspTuner && value.hasTuner() && value.isAvailable())
+            .map(value -> (DiscoveredRspTuner)value).toList();
+        List<DiscoveredRspTuner> inventory = new ArrayList<>(owned);
+        inventory.addAll(connected);
+        List<TunerIdentityResolver.Observation> observations = new ArrayList<>();
+        for(int index = 0; index < inventory.size(); index++)
+        {
+            DiscoveredRspTuner candidate = inventory.get(index);
+            String family = rspIdentityFamily(candidate);
+            String serial = TunerIdentityResolver.serial(candidate.getDeviceInfo().getSerialNumber());
+            boolean running = index < owned.size();
+            observations.add(new TunerIdentityResolver.Observation(family, serial, "",
+                candidate.getId(), running ? candidate.getId() : null, running, true));
+        }
+        var batch = TunerIdentityResolver.resolve(observations, mTunerConfigurationManager.getIdentityBindings());
+        try { mTunerConfigurationManager.setIdentityBindings(batch.bindings()); }
+        catch(RuntimeException failure)
+        {
+            mLog.error("Unable to save SDRplay tuner identities; keeping existing radios unchanged and blocking new ownership", failure);
+            return USB_RESCAN_FAILED;
+        }
+        List<DiscoveredRspTuner> usable = new ArrayList<>();
+        boolean blocked = false;
+        for(int index = 0; index < inventory.size(); index++)
+        {
+            DiscoveredRspTuner candidate = inventory.get(index);
+            var identity = batch.resolutions().get(index);
+            ((DiscoveredHardwareTuner)candidate).bindIdentity(identity.id(), identity.serial());
+            ((DiscoveredHardwareTuner)candidate).setIdentityBlocked(!identity.selectable());
+            DiscoveredTuner known = mDiscoveredTunerRegistry.find(identity.id());
+            if(known instanceof DiscoveredHardwareTuner hardware) hardware.setIdentityBlocked(!identity.selectable());
+            if(identity.selectable()) usable.add(candidate);
+            else blocked = true;
+        }
+        int result = reconcileRspTuners(usable, true, explicit);
+        return blocked ? USB_RESCAN_FAILED : result;
     }
 
     /** Background lifecycle work only. Healthy and intentionally disabled devices are never restarted. */
@@ -622,6 +755,8 @@ public class TunerManager implements IDiscoveredTunerStatusListener
                     existing.getId().equals(device.getId())).findFirst().orElse(null);
                 if(attached != null)
                 {
+                    existing.bindIdentity(existing.getId(), attached.hardwareSerial());
+                    existing.setIdentityBlocked(attached.isIdentityBlocked());
                     boolean newAttachment = !existing.isSameAttachment(attached) || existing.getTunerStatus() == TunerStatus.REMOVED;
                     boolean failedRuntime = existing.getTunerStatus() == TunerStatus.ERROR;
                     if(existing.isEnabled() && (newAttachment || failedRuntime))
@@ -764,7 +899,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener
             for(DeviceInfo device: mSDRplay.getDeviceInfos())
                 connected.addAll(TunerFactory.getRspTuners(device, duoSelectionMode));
             mUsbRecoveryMonitor.recovered(apiIdentity);
-            return reconcileRspTuners(connected, true, explicit);
+            return reconcileIdentifiedRspTuners(connected, true, explicit);
         }
         catch(SDRPlayException | RuntimeException | LinkageError failure)
         {

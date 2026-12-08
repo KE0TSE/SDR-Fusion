@@ -37,6 +37,19 @@ public class DiscoveredUSBTuner extends DiscoveredHardwareTuner
     private TunerClass mTunerClass;
     private USBTunerController mRetiredController;
     private int mDeviceAddress = -1;
+    private boolean mIdentityReadComplete;
+
+    void observeIdentity(String serial, boolean complete)
+    {
+        bindIdentity(getId(), TunerIdentityResolver.serial(serial));
+        mIdentityReadComplete = complete;
+    }
+    boolean identityReadComplete() { return mIdentityReadComplete; }
+
+    String attachmentIdentity()
+    {
+        return getTunerClass() + " USB Bus:" + getBus() + " Port:" + getPortAddress();
+    }
     private int mBus;
     private String mPortAddress;
 
@@ -68,7 +81,12 @@ public class DiscoveredUSBTuner extends DiscoveredHardwareTuner
     {
         DiscoveredUSBTuner attached = (DiscoveredUSBTuner)candidate;
         withLifecycleLock(() -> {
+            String identity = getId();
+            mBus = attached.mBus;
+            mPortAddress = attached.mPortAddress;
             mDeviceAddress = attached.mDeviceAddress;
+            mIdentityReadComplete = attached.mIdentityReadComplete;
+            bindIdentity(identity, attached.hardwareSerial());
             if(!isEnabled()) return;
             setErrorMessage("USB device reconnected");
             restart();
@@ -113,11 +131,7 @@ public class DiscoveredUSBTuner extends DiscoveredHardwareTuner
     @Override
     public String getId()
     {
-        StringBuilder sb = new StringBuilder();
-        sb.append(getTunerClass());
-        sb.append(" USB Bus:").append(getBus());
-        sb.append(" Port:").append(getPortAddress());
-        return sb.toString();
+        return persistentIdentity(attachmentIdentity());
     }
 
     @Override

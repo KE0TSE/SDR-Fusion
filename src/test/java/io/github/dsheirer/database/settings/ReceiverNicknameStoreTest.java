@@ -24,7 +24,8 @@ class ReceiverNicknameStoreTest
         var before = store.snapshot();
         assertEquals("Roof antenna", before.get(FIRST));
         assertThrows(UnsupportedOperationException.class, () -> before.put(FIRST, "changed"));
-        new ApplicationSettingsStore(database).save(ApplicationSettingsStore.TUNER_SETTINGS, java.util.Map.of());
+        new ApplicationSettingsStore(database).save(ApplicationSettingsStore.TUNER_SETTINGS,
+            new io.github.dsheirer.source.tuner.configuration.TunerSettings());
         assertEquals("Roof antenna", new ReceiverNicknameStore(database).get(FIRST));
         store.set(FIRST, "   ");
         assertEquals("", new ReceiverNicknameStore(database).get(FIRST));

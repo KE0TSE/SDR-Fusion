@@ -54,6 +54,14 @@ public class TunerSettingsDeserializer extends StdDeserializer<TunerSettings>
         TunerSettings settings = new TunerSettings();
         settings.setDisabledTuners(disabledTuners.entries());
         settings.setTunerConfigurations(tunerConfigurations.entries());
+        if(root.has("identityBindings"))
+        {
+            try { settings.setIdentityBindings(TunerIdentityBinding.decode(root.get("identityBindings"))); }
+            catch(IllegalArgumentException invalid)
+            {
+                throw JsonMappingException.from(parser, "Tuner identity bindings are invalid", invalid);
+            }
+        }
         settings.setIgnoredEntryCount(disabledTuners.ignoredCount() + tunerConfigurations.ignoredCount());
         return settings;
     }

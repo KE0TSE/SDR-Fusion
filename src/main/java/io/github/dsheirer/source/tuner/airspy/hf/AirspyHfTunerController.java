@@ -57,6 +57,7 @@ public class AirspyHfTunerController extends USBTunerController
     private AirspyHfSampleRate mCurrentSampleRate = DEFAULT_SAMPLE_RATE;
     private BoardId mBoardId;
     private String mSerialNumber;
+    private String mCanonicalSerialNumber;
     private Attenuation mAttenuation = Attenuation.A0;
     private boolean mAgcEnabled;
     private boolean mLnaEnabled;
@@ -137,6 +138,12 @@ public class AirspyHfTunerController extends USBTunerController
     public String getSerialNumber()
     {
         return mSerialNumber;
+    }
+
+    /** Cached hardware identity for discovery; the runtime serial retains its historical preference spelling. */
+    public String getCachedCanonicalSerialNumber()
+    {
+        return mCanonicalSerialNumber;
     }
 
     /**
@@ -396,18 +403,25 @@ public class AirspyHfTunerController extends USBTunerController
     {
         //Allocate a native/direct byte buffer outside of the JVM
         ByteBuffer buffer = ByteBuffer.allocateDirect(bufferLength);
-        int status = LibUsb.controlTransfer(getDeviceHandle(), REQUEST_TYPE_IN, request.getRequest(), (short)0,
-                (short)count, buffer, 0);
+        int status = readControl(request, count, buffer);
 
         if(status < 0)
         {
             throw new IOException("Unable to complete read request [" + request.name() + "] - libusb status [" + status +
                     "] - " + LibUsb.errorName(status));
         }
+        if(request == Request.GET_SERIAL_NUMBER_BOARD_ID && status != bufferLength)
+            throw new IOException("Incomplete Airspy HF serial response: " + status + " of " + bufferLength + " bytes");
 
         byte[] result = new byte[bufferLength];
         buffer.get(result);
         return result;
+    }
+
+    int readControl(Request request, int count, ByteBuffer buffer)
+    {
+        return LibUsb.controlTransfer(getDeviceHandle(), REQUEST_TYPE_IN, request.getRequest(), (short)0,
+            (short)count, buffer, request == Request.GET_SERIAL_NUMBER_BOARD_ID ? 500 : 0);
     }
 
     /**
@@ -478,7 +492,7 @@ public class AirspyHfTunerController extends USBTunerController
      * Reads the board ID and serial number from the device.
      * @throws IOException if there is an issue
      */
-   private void loadBoardIdAndSerialNumber()
+   void loadBoardIdAndSerialNumber()
    {
        try
        {
@@ -487,25 +501,32 @@ public class AirspyHfTunerController extends USBTunerController
            int boardId = ByteUtil.toInteger(bytes, 0);
            mBoardId = BoardId.fromValue(boardId);
 
-           int serial1 = ByteUtil.toInteger(bytes, 4);
-           int serial2 = ByteUtil.toInteger(bytes, 8);
-           int serial3 = ByteUtil.toInteger(bytes, 12);
-           int serial4 = ByteUtil.toInteger(bytes, 16);
-
-           StringBuilder sb = new StringBuilder();
-           sb.append(Integer.toHexString(serial1));
-           sb.append(Integer.toHexString(serial2));
-           sb.append(Integer.toHexString(serial3));
-           sb.append(Integer.toHexString(serial4));
-           mSerialNumber = sb.toString().toUpperCase();
+           mCanonicalSerialNumber = decodeSerialNumber(bytes);
+           // Existing runtime IDs and saved preferences concatenate unpadded words. Preserve that spelling;
+           // discovery uses the fixed-width identity so different word boundaries cannot collapse together.
+           StringBuilder legacySerial = new StringBuilder();
+           for(int offset = 4; offset < 20; offset += 4)
+               legacySerial.append(Integer.toHexString(ByteUtil.toInteger(bytes, offset)));
+           mSerialNumber = legacySerial.toString().toUpperCase(java.util.Locale.ROOT);
        }
        catch(IOException ioe)
        {
             mLog.error("Error reading board ID and serial number from device", ioe);
             mBoardId = BoardId.UNKNOWN;
             mSerialNumber = "UNKNOWN";
+            mCanonicalSerialNumber = null;
        }
    }
+
+    /** The vendor response contains a board ID followed by four little-endian serial words. */
+    public static String decodeSerialNumber(byte[] bytes)
+    {
+        if(bytes == null || bytes.length != 20) return null;
+        StringBuilder serial = new StringBuilder(32);
+        for(int offset = 4; offset < 20; offset += 4)
+            serial.append(String.format(java.util.Locale.ROOT, "%08X", ByteUtil.toInteger(bytes, offset)));
+        return serial.toString();
+    }
 
     /**
      * Loads the sample rates and LIF/ZIF modes from the tuner's firmware or uses the default sample rate of 768 kHz.

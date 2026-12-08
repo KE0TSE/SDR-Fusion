@@ -266,15 +266,21 @@ public class SDRplay
      */
     public DeviceInfo getDevice(String serialNumber) throws SDRPlayException
     {
+        if(serialNumber == null || serialNumber.isBlank())
+            throw new SDRPlayException("SDRplay device serial number is missing; this radio cannot be selected safely.");
+
+        DeviceInfo selected = null;
         for(DeviceInfo deviceInfo: getDeviceInfos())
         {
             if(deviceInfo.getSerialNumber().equals(serialNumber))
             {
-                return deviceInfo;
+                if(selected != null)
+                    throw new SDRPlayException("Multiple SDRplay devices report the same serial number; this radio cannot be selected safely.");
+                selected = deviceInfo;
             }
         }
 
-        return null;
+        return selected;
     }
 
     /**
@@ -289,16 +295,8 @@ public class SDRplay
 
         if(isAvailable())
         {
-            List<IDeviceStruct> deviceStructs = getDeviceStructures();
-
-            for(IDeviceStruct deviceStruct: deviceStructs)
-            {
-                if(deviceInfo.matches(deviceStruct))
-                {
-                    device = DeviceFactory.createDevice(this, deviceStruct);
-                    break;
-                }
-            }
+            IDeviceStruct deviceStruct = DeviceFactory.requireUniqueDeviceStruct(deviceInfo, getDeviceStructures());
+            device = DeviceFactory.createDevice(this, deviceStruct);
         }
 
         if(device == null)

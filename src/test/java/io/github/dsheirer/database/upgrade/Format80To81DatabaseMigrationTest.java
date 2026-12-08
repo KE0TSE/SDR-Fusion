@@ -44,7 +44,7 @@ class Format80To81DatabaseMigrationTest
             new Format80To81DatabaseMigration().migrate(connection);
             DatabaseFormatCatalog.stampForMigration(connection, 81);
             assertEquals(configuration, SqliteSchemaValidator.fingerprint(connection));
-            DatabaseFormatCatalog.requireCurrent(connection);
+            assertEquals(81, DatabaseFormatCatalog.inspect(connection).version());
             var admission = connection.setSavepoint();
             try(var statement = connection.createStatement())
             {
@@ -59,7 +59,7 @@ class Format80To81DatabaseMigrationTest
             assertEquals(eventRows, rows(connection, "SELECT * FROM activity.receiver_activity_event ORDER BY id"));
             connection.commit();
         }
-        ConfigurationHistoryDatabase.validatePair(database);
+        ConfigurationHistoryDatabase.validatePairIdentity(database);
     }
 
     private static String rows(Connection connection, String sql) throws Exception

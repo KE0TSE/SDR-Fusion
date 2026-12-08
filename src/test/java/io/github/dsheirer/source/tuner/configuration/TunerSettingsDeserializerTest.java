@@ -100,6 +100,18 @@ class TunerSettingsDeserializerTest
     }
 
     @Test
+    void serialAmbiguitySurvivesRoundTripAndMalformedIdentityIsNeverIgnored() throws Exception
+    {
+        TunerSettings original = new TunerSettings();
+        original.setIdentityBindings(java.util.List.of(new TunerIdentityBinding("legacy-port-id", "RTL2832",
+            "shared-serial", "usb:1:2", true)));
+        TunerSettings restored = mObjectMapper.readValue(mObjectMapper.writeValueAsString(original), TunerSettings.class);
+        assertEquals(original.getIdentityBindings(), restored.getIdentityBindings());
+        assertThrows(JsonMappingException.class, () -> mObjectMapper.readValue(
+            "{\"identityBindings\":[{\"id\":\"missing-ambiguity\"}]}", TunerSettings.class));
+    }
+
+    @Test
     void rejectsMalformedTopLevelPayload()
     {
         assertThrows(JsonMappingException.class, () -> mObjectMapper.readValue("[]", TunerSettings.class));

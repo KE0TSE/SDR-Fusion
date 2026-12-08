@@ -53,6 +53,14 @@ public interface IDeviceStruct
     RspDuoMode getRspDuoMode();
 
     /**
+     * Available RSPduo modes returned by discovery, which may contain multiple mode flags.
+     */
+    default int getRspDuoModeMask()
+    {
+        return getRspDuoMode().getValue();
+    }
+
+    /**
      * Sets the RSPduo mode
      * @param mode to set
      */

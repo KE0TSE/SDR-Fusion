@@ -76,6 +76,29 @@ public class DeviceFactory
     }
 
     /**
+     * Resolves one physical radio from the current native inventory without choosing the first ambiguous match.
+     * RSPduo selection modes still share one physical descriptor; the requested logical mode is applied afterward.
+     */
+    public static IDeviceStruct requireUniqueDeviceStruct(DeviceInfo deviceInfo, List<IDeviceStruct> deviceStructs)
+        throws SDRPlayException
+    {
+        if(!deviceInfo.hasSerialNumber())
+            throw new SDRPlayException("SDRplay device serial number is missing; this radio cannot be selected safely.");
+
+        IDeviceStruct selected = null;
+        for(IDeviceStruct deviceStruct: deviceStructs)
+        {
+            if(!deviceInfo.matches(deviceStruct)) continue;
+            if(selected != null)
+                throw new SDRPlayException("Multiple SDRplay devices report the same serial number; this radio cannot be selected safely.");
+            selected = deviceStruct;
+        }
+
+        if(selected == null) throw new SDRPlayException("Unable to find RSP device");
+        return selected;
+    }
+
+    /**
      * Parses device information from a memory segment containing an array of device structures.
      * @param version of the API
      * @param devicesArray memory segment

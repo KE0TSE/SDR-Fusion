@@ -557,6 +557,12 @@ public class AirspyTunerController extends USBTunerController
         return mDeviceInfo;
     }
 
+    /** Cached metadata only; discovery must not trigger a lazy USB read on an active radio. */
+    public String getCachedSerialNumber()
+    {
+        return mDeviceInfo == null ? null : mDeviceInfo.getSerialNumber();
+    }
+
     /**
      * Reads version information from the device and populates the info object
      */

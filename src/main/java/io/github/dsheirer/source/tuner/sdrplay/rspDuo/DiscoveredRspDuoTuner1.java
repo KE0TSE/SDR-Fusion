@@ -72,7 +72,7 @@ public class DiscoveredRspDuoTuner1 extends DiscoveredRspTuner<IControlRspDuoTun
     @Override
     public String getId()
     {
-        return RSP_DUO_ID_PREFIX + "1 SER#" + getDeviceInfo().getSerialNumber();
+        return persistentIdentity(RSP_DUO_ID_PREFIX + "1 SER#" + getDeviceInfo().getSerialNumber());
     }
 
     /**

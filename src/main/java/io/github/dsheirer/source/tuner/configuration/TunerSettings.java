@@ -18,6 +18,7 @@ public class TunerSettings
 {
     private List<DisabledTuner> mDisabledTuners = new ArrayList<>();
     private List<TunerConfiguration> mTunerConfigurations = new ArrayList<>();
+    private List<TunerIdentityBinding> mIdentityBindings = List.of();
     private int mIgnoredEntryCount;
 
     public List<DisabledTuner> getDisabledTuners()
@@ -38,6 +39,16 @@ public class TunerSettings
     public void setTunerConfigurations(List<TunerConfiguration> tunerConfigurations)
     {
         mTunerConfigurations = tunerConfigurations != null ? tunerConfigurations : new ArrayList<>();
+    }
+
+    public List<TunerIdentityBinding> getIdentityBindings()
+    {
+        return mIdentityBindings;
+    }
+
+    public void setIdentityBindings(List<TunerIdentityBinding> identityBindings)
+    {
+        mIdentityBindings = TunerIdentityBinding.snapshot(identityBindings);
     }
 
     /**

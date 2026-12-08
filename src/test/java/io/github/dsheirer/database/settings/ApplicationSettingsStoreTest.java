@@ -15,8 +15,12 @@ import io.github.dsheirer.source.tuner.airspy.AirspyTunerConfiguration;
 import io.github.dsheirer.source.tuner.configuration.TunerConfiguration;
 import io.github.dsheirer.source.tuner.configuration.TunerSettings;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,7 +37,9 @@ class ApplicationSettingsStoreTest
         ApplicationSettingsStore store = new ApplicationSettingsStore(database);
         String displaySettingsKey = "test.display.settings";
         assertFalse(store.contains(displaySettingsKey));
-        assertFalse(store.contains(ApplicationSettingsStore.TUNER_SETTINGS));
+        assertTrue(store.contains(ApplicationSettingsStore.TUNER_SETTINGS));
+        assertTrue(store.load(ApplicationSettingsStore.TUNER_SETTINGS, TunerSettings.class).orElseThrow()
+            .getIdentityBindings().isEmpty());
 
         Map<String,Object> displaySettings = Map.of("theme", "dark", "zoom", 8);
 
@@ -85,5 +91,69 @@ class ApplicationSettingsStoreTest
         ApplicationSettingsStore.flushPendingWritesNow();
         TunerSettings loaded = store.load(ApplicationSettingsStore.TUNER_SETTINGS, TunerSettings.class).orElseThrow();
         assertEquals(150_000_000L, loaded.getTunerConfigurations().getFirst().getMinimumFrequency());
+    }
+
+    @Test
+    void durableSettingsSaveCannotBeOverwrittenByAnOlderQueuedSnapshot() throws Exception
+    {
+        Path database = mTemporaryFolder.resolve("durable-settings.sqlite");
+        SdrTrunkDatabaseStartup.createGlobalDatabase(database);
+        ApplicationSettingsStore store = new ApplicationSettingsStore(database);
+        String key = "test.settings.order";
+        store.saveLater(key, Map.of("value", "earlier"));
+        store.save(key, Map.of("value", "durable"));
+        assertEquals("durable", store.load(key, Map.class).orElseThrow().get("value"));
+        ApplicationSettingsStore.flushPendingWritesNow();
+        assertEquals("durable", store.load(key, Map.class).orElseThrow().get("value"));
+        store.saveLater(key, Map.of("value", "later"));
+        ApplicationSettingsStore.flushPendingWritesNow();
+        assertEquals("later", store.load(key, Map.class).orElseThrow().get("value"));
+    }
+
+    @Test
+    void equalContentEnqueuedDuringADurableCommitRemainsANewerWrite() throws Exception
+    {
+        Path database = mTemporaryFolder.resolve("concurrent-settings.sqlite");
+        SdrTrunkDatabaseStartup.createGlobalDatabase(database);
+        ApplicationSettingsStore store = new ApplicationSettingsStore(database);
+        String key = "test.settings.concurrent";
+        Map<String,String> earlierAndLater = Map.of("value", "requested-again");
+        store.saveLater(key, earlierAndLater);
+        AtomicReference<Thread> writer = new AtomicReference<>();
+        try(var blocker = DriverManager.getConnection("jdbc:sqlite:" + database);
+            var statement = blocker.createStatement();
+            var executor = Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "settings durable test writer");
+                writer.set(thread);
+                return thread;
+            }))
+        {
+            statement.execute("BEGIN IMMEDIATE");
+            var saving = executor.submit(() -> {
+                store.save(key, Map.of("value", "durable"));
+                return null;
+            });
+            try
+            {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                boolean writing = false;
+                do
+                {
+                    writing = java.util.Arrays.stream(writer.get().getStackTrace()).anyMatch(frame ->
+                        frame.getClassName().equals(ApplicationSettingsStore.class.getName()) &&
+                            frame.getMethodName().equals("saveJson"));
+                    if(writing) break;
+                    Thread.sleep(5);
+                }
+                while(System.nanoTime() < deadline);
+                assertTrue(writing, "The durable writer must have captured the older queue entry before this enqueue");
+                // This is intentionally equal JSON in a distinct enqueue. It must not wait for the SQLite writer.
+                store.saveLater(key, earlierAndLater);
+            }
+            finally { statement.execute("ROLLBACK"); }
+            saving.get(5, TimeUnit.SECONDS);
+        }
+        ApplicationSettingsStore.flushPendingWritesNow();
+        assertEquals("requested-again", store.load(key, Map.class).orElseThrow().get("value"));
     }
 }

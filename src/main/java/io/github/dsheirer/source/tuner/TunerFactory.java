@@ -60,6 +60,8 @@ import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp1bDevice;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.Rsp2Device;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDuoDevice;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDxDevice;
+import io.github.dsheirer.source.tuner.sdrplay.api.device.RspDuoMode;
+import io.github.dsheirer.source.tuner.sdrplay.api.device.TunerSelect;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1.ControlRsp1;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1.DiscoveredRsp1Tuner;
 import io.github.dsheirer.source.tuner.sdrplay.rsp1.IControlRsp1;
@@ -146,21 +148,38 @@ public class TunerFactory
                 switch(selectionMode)
                 {
                     case SINGLE_1:
-                        deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.SINGLE_TUNER_1);
-                        tuners.add(new DiscoveredRspDuoTuner1(deviceInfo));
+                        if((deviceInfo.getAvailableRspDuoModeMask() & RspDuoMode.SINGLE_TUNER.getValue()) != 0 &&
+                            (deviceInfo.getAvailableTuners().getValue() & TunerSelect.TUNER_1.getValue()) != 0)
+                        {
+                            deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.SINGLE_TUNER_1);
+                            tuners.add(new DiscoveredRspDuoTuner1(deviceInfo));
+                        }
                         break;
                     case SINGLE_2:
-                        deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.SINGLE_TUNER_2);
-                        tuners.add(new DiscoveredRspDuoTuner2(deviceInfo));
+                        if((deviceInfo.getAvailableRspDuoModeMask() & RspDuoMode.SINGLE_TUNER.getValue()) != 0 &&
+                            (deviceInfo.getAvailableTuners().getValue() & TunerSelect.TUNER_2.getValue()) != 0)
+                        {
+                            deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.SINGLE_TUNER_2);
+                            tuners.add(new DiscoveredRspDuoTuner2(deviceInfo));
+                        }
                         break;
                     case DUAL:
                         MasterSlaveBridge bridge = new MasterSlaveBridge();
-                        deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.MASTER_TUNER_1);
-                        tuners.add(new DiscoveredRspDuoTuner1(deviceInfo, bridge));
+                        if((deviceInfo.getAvailableRspDuoModeMask() & RspDuoMode.MASTER.getValue()) != 0)
+                        {
+                            deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.MASTER_TUNER_1);
+                            tuners.add(new DiscoveredRspDuoTuner1(deviceInfo, bridge));
 
-                        DeviceInfo deviceInfoTuner2 = deviceInfo.copy();
-                        deviceInfoTuner2.setDeviceSelectionMode(DeviceSelectionMode.SLAVE_TUNER_2);
-                        tuners.add(new DiscoveredRspDuoTuner2(deviceInfoTuner2, bridge));
+                            //The second tuner becomes available after the master is selected.
+                            DeviceInfo deviceInfoTuner2 = deviceInfo.copy();
+                            deviceInfoTuner2.setDeviceSelectionMode(DeviceSelectionMode.SLAVE_TUNER_2);
+                            tuners.add(new DiscoveredRspDuoTuner2(deviceInfoTuner2, bridge));
+                        }
+                        else if((deviceInfo.getAvailableRspDuoModeMask() & RspDuoMode.SLAVE.getValue()) != 0)
+                        {
+                            deviceInfo.setDeviceSelectionMode(DeviceSelectionMode.SLAVE_TUNER_2);
+                            tuners.add(new DiscoveredRspDuoTuner2(deviceInfo, bridge));
+                        }
                         break;
                 }
                 break;

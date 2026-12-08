@@ -71,6 +71,11 @@ public abstract class DiscoveredRspTuner<R extends IControlRsp> extends Discover
     @Override
     public void start()
     {
+        if(isIdentityBlocked())
+        {
+            setErrorMessage("This SDRplay identity is ambiguous or missing. VCE cannot safely select the radio.");
+            return;
+        }
         if(isEnabled() && !hasTuner())
         {
             try
@@ -98,7 +103,7 @@ public abstract class DiscoveredRspTuner<R extends IControlRsp> extends Discover
     @Override
     public String getId()
     {
-        return getDeviceType().name() + " SER#" + getDeviceInfo().getSerialNumber();
+        return persistentIdentity(getDeviceType().name() + " SER#" + getDeviceInfo().getSerialNumber());
     }
 
     @Override

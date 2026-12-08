@@ -516,6 +516,17 @@ preserves event/index pages, IDs, allocators and database-owned labels without s
 Both paired markers advance atomically. Populated format-80, exact fresh signatures, new-event admission,
 rollback/retry and unchanged-history tests cover the conversion. Normal startup remains validation-only.
 
+The format 81-to-82 step adds `identityBindings` to the existing `tuner.settings` document. Each learned
+association stores the unchanged logical receiver ID, hardware family, observed serial, last attachment, and a
+sticky serial-ambiguity flag. New profiles and upgrades start with an empty list: the migrator neither probes
+hardware nor invents serial associations. Existing tuner configurations, disabled IDs, receiver nicknames,
+channel preferences, and other tuner settings remain unchanged. The metadata-only step updates the matching
+configuration/activity markers in one transaction without visiting retained Activity rows, indexes, or allocators.
+It changes no table, column, or index. Populated format-81 fixtures, exact role signatures, rollback/retry, and
+unchanged-history checks cover the conversion. Format 82 requires the identity list even when it is empty;
+missing or malformed critical association/ambiguity metadata is refused instead of silently enabling serial
+following with fresh defaults. Normal startup remains validation-only.
+
 ## Shared Upgrade And Import Boundary
 
 The global format catalog and adjacent chain runner are the shared migration path. Alpha-specific source
@@ -1257,7 +1268,7 @@ supported. Catalog format 13 adds `skipped` to the transcription status choices.
 destination alias receive this state when saved and do not enter the pending-work index. The adjacent 12-to-13 step
 widens only that status constraint; it preserves every retained row, state, counter and physical index without a
 history scan. The populated format-12 fixture remains supported. The main application database is independently at
-format 81; recording-catalog migrations do not change it. Recognized older catalogs are updated in one transaction
+format 82; recording-catalog migrations do not change it. Recognized older catalogs are updated in one transaction
 at the pre-receiver setup boundary under the same manual-backup policy, without an additional automatic upgrade
 backup. Normal catalog startup validates only. A catalog upgrade failure offers retry or continuation with
 Managed Recordings unavailable, so optional catalog trouble does not prevent ordinary receiving.

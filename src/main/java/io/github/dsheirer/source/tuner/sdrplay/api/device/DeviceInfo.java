@@ -29,8 +29,10 @@ import org.apache.commons.lang3.Validate;
 public class DeviceInfo
 {
     private DeviceSelectionMode mDeviceSelectionMode = DeviceSelectionMode.SINGLE_TUNER_1;
-    private DeviceType mDeviceType;
-    private String mSerialNumber;
+    private final DeviceType mDeviceType;
+    private final String mSerialNumber;
+    private final int mAvailableRspDuoModeMask;
+    private final TunerSelect mAvailableTuners;
 
     /**
      * Constructs an instance
@@ -39,11 +41,20 @@ public class DeviceInfo
      */
     public DeviceInfo(DeviceType deviceType, String serialNumber)
     {
+        this(deviceType, serialNumber, RspDuoMode.SINGLE_TUNER.getValue() | RspDuoMode.DUAL_TUNER.getValue() |
+            RspDuoMode.MASTER.getValue() | RspDuoMode.SLAVE.getValue(), TunerSelect.TUNER_BOTH);
+    }
+
+    private DeviceInfo(DeviceType deviceType, String serialNumber, int availableRspDuoModeMask,
+                       TunerSelect availableTuners)
+    {
         Validate.notNull(deviceType, "Device type cannot be null");
         Validate.notNull(serialNumber, "Device serial number cannot be null");
 
         mDeviceType = deviceType;
         mSerialNumber = serialNumber;
+        mAvailableRspDuoModeMask = availableRspDuoModeMask;
+        mAvailableTuners = availableTuners;
     }
 
     /**
@@ -52,7 +63,9 @@ public class DeviceInfo
      */
     public DeviceInfo(IDeviceStruct deviceStruct)
     {
-        this(deviceStruct.getDeviceType(), deviceStruct.getSerialNumber());
+        this(deviceStruct.getDeviceType(), deviceStruct.getSerialNumber(),
+            deviceStruct.getDeviceType() == DeviceType.RSPduo ? deviceStruct.getRspDuoModeMask() : 0,
+            deviceStruct.getDeviceType() == DeviceType.RSPduo ? deviceStruct.getTunerSelect() : TunerSelect.TUNER_BOTH);
     }
 
     /**
@@ -71,6 +84,24 @@ public class DeviceInfo
     public String getSerialNumber()
     {
         return mSerialNumber;
+    }
+
+    /** A missing serial cannot safely identify a radio through the SDRplay selection API. */
+    public boolean hasSerialNumber()
+    {
+        return !mSerialNumber.isBlank();
+    }
+
+    /** Available SDK modes captured before the requested selection mode is assigned. */
+    public int getAvailableRspDuoModeMask()
+    {
+        return mAvailableRspDuoModeMask;
+    }
+
+    /** Available SDK tuners captured during discovery. */
+    public TunerSelect getAvailableTuners()
+    {
+        return mAvailableTuners;
     }
 
     /**
@@ -98,7 +129,7 @@ public class DeviceInfo
      */
     public DeviceInfo copy()
     {
-        DeviceInfo copy = new DeviceInfo(mDeviceType, mSerialNumber);
+        DeviceInfo copy = new DeviceInfo(mDeviceType, mSerialNumber, mAvailableRspDuoModeMask, mAvailableTuners);
         copy.mDeviceSelectionMode = mDeviceSelectionMode;
         return copy;
     }
@@ -110,7 +141,8 @@ public class DeviceInfo
      */
     public boolean matches(IDeviceStruct deviceStruct)
     {
-        return deviceStruct != null && getDeviceType().equals(deviceStruct.getDeviceType()) && getSerialNumber().equals(deviceStruct.getSerialNumber());
+        return hasSerialNumber() && deviceStruct != null && getDeviceType().equals(deviceStruct.getDeviceType()) &&
+            getSerialNumber().equals(deviceStruct.getSerialNumber());
     }
 
     @Override

@@ -831,6 +831,7 @@ public final class ApplicationMigrationService
             case 78 -> "notification-connectors-v1".equals(step.id());
             case 79 -> "alias-recording-options-v1".equals(step.id());
             case 80 -> "emergency-acknowledgment-v1".equals(step.id());
+            case 81 -> "tuner-identity-bindings-v1".equals(step.id());
             default -> false;
         };
     }

@@ -31,9 +31,9 @@ class BoundedOwnedMigrationWorkTest
     private static final int ADDED_EVENTS = 20_000;
     private static final int VM_INTERVAL = 100;
     private static final int VM_BUDGET = 100_000;
-    // The complete 71→81 chain includes bounded CHECK/catalogue admission. Measured work
-    // is 135,700 VM operations for both tiny and +20,000-event fixtures; each adjacent step keeps 100,000.
-    private static final int FULL_71_TO_CURRENT_VM_BUDGET = 140_000;
+    // The complete 71→82 chain includes bounded CHECK/catalogue and identity-settings admission. Measured work
+    // is 142,700 VM operations for both tiny and +20,000-event fixtures; each adjacent step keeps 100,000.
+    private static final int FULL_71_TO_CURRENT_VM_BUDGET = 150_000;
     private static final int VM_GROWTH_ALLOWANCE = 2_000;
     @TempDir Path directory;
 

@@ -76,7 +76,12 @@ public class DeviceStruct_v3_08 implements IDeviceStruct
 
     @Override public RspDuoMode getRspDuoMode()
     {
-        return RspDuoMode.fromValue(sdrplay_api_DeviceT.rspDuoMode(getDeviceMemorySegment()));
+        return RspDuoMode.fromValue(getRspDuoModeMask());
+    }
+
+    @Override public int getRspDuoModeMask()
+    {
+        return sdrplay_api_DeviceT.rspDuoMode(getDeviceMemorySegment());
     }
 
     @Override

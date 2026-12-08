@@ -58,7 +58,7 @@ class ApplicationDatabaseMigratorPathRelocationTest
                 "path.jmbe.library.primary", source.resolve("jmbe/library.jar").toString(),
                 "path.voice.decryption.module.primary", source.resolve("modules/voice.jar").toString(),
                 "path.jmbe.library.relative", "jmbe/relative.jar")));
-            settings(source, "tuner.settings", Map.of("tunerConfigurations", List.of(Map.of(
+            settings(source, "tuner.settings", Map.of("identityBindings", List.of(), "tunerConfigurations", List.of(Map.of(
                 "type", "recordingTunerConfiguration", "uniqueID", "contained",
                 "path", source.resolve("recording_tuners/baseband.wav").toString()))));
             assertTrue(Files.isSameFile(source, selectedSource));

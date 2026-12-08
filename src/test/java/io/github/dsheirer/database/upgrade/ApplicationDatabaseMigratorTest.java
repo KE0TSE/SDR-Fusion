@@ -1479,6 +1479,7 @@ class ApplicationDatabaseMigratorTest
         Path source = mTemporaryFolder.resolve("source-data").toAbsolutePath();
         Path target = mTemporaryFolder.resolve("target-data").toAbsolutePath();
         ObjectNode settings = OBJECT_MAPPER.createObjectNode();
+        settings.putArray("identityBindings");
         settings.putArray("disabledTuners").addObject().put("id", "preserved-disabled-tuner");
         var configurations = settings.putArray("tunerConfigurations");
         configurations.addObject().put("type", "recordingTunerConfiguration").put("uniqueID", "owned")
@@ -1491,7 +1492,7 @@ class ApplicationDatabaseMigratorTest
         configurations.addObject().put("type", "unrelatedTunerConfiguration").put("uniqueID", "other")
             .put("path", source.resolve("leave-alone.wav").toString());
         try(Connection connection = open(database); var statement = connection.prepareStatement("""
-            INSERT INTO application_settings(key, settings_json, updated_at_ms) VALUES ('tuner.settings', ?, 1)
+            INSERT OR REPLACE INTO application_settings(key, settings_json, updated_at_ms) VALUES ('tuner.settings', ?, 1)
             """))
         {
             statement.setString(1, OBJECT_MAPPER.writeValueAsString(settings));

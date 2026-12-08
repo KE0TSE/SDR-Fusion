@@ -29,6 +29,7 @@ import io.github.dsheirer.source.tuner.manager.IDiscoveredTunerStatusListener;
 import io.github.dsheirer.source.tuner.manager.TunerStatus;
 import io.github.dsheirer.util.ThreadPool;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -56,6 +57,8 @@ public class TunerConfigurationManager implements IDiscoveredTunerStatusListener
     private final AtomicBoolean mFrequencyUpdateWorkerScheduled = new AtomicBoolean();
     private List<DisabledTuner> mDisabledTunerList = new ArrayList<>();
     private List<TunerConfiguration> mTunerConfigurations = new ArrayList<>();
+    private List<TunerIdentityBinding> mIdentityBindings = List.of();
+    private volatile boolean mIdentityBindingsAvailable;
     private Lock mLock = new ReentrantLock();
 
     /**
@@ -88,6 +91,8 @@ public class TunerConfigurationManager implements IDiscoveredTunerStatusListener
                 .orElseGet(TunerSettings::new);
             mDisabledTunerList.addAll(settings.getDisabledTuners());
             mTunerConfigurations.addAll(settings.getTunerConfigurations());
+            mIdentityBindings = settings.getIdentityBindings();
+            mIdentityBindingsAvailable = true;
 
             if(settings.getIgnoredEntryCount() > 0)
             {
@@ -104,28 +109,68 @@ public class TunerConfigurationManager implements IDiscoveredTunerStatusListener
 
     public void saveConfigurations()
     {
-        TunerSettings settings = new TunerSettings();
-
+        // A read failure must not erase previously learned serial ambiguity with a fresh default payload.
+        if(!mIdentityBindingsAvailable) return;
         mLock.lock();
-
         try
         {
-            settings.setDisabledTuners(new ArrayList<>(mDisabledTunerList));
-            settings.setTunerConfigurations(new ArrayList<>(mTunerConfigurations));
-        }
-        finally
-        {
-            mLock.unlock();
-        }
-
-        try
-        {
-            mSettingsStore.saveLater(ApplicationSettingsStore.TUNER_SETTINGS, settings);
+            if(!mIdentityBindingsAvailable) return;
+            // Snapshot and enqueue share the same settings gate as a durable identity update. An earlier
+            // snapshot cannot arrive at the async writer after that update has committed and been published.
+            mSettingsStore.saveLater(ApplicationSettingsStore.TUNER_SETTINGS, snapshotSettings(mIdentityBindings));
         }
         catch(IOException e)
         {
             mLog.error("Error serializing tuner settings for SQLite [{}]", mSettingsStore.getDatabasePath(), e);
         }
+        finally { mLock.unlock(); }
+    }
+
+    /** Caller owns the settings gate. Hardware identity and existing configuration remain one stored document. */
+    private TunerSettings snapshotSettings(List<TunerIdentityBinding> bindings)
+    {
+        TunerSettings settings = new TunerSettings();
+        settings.setDisabledTuners(new ArrayList<>(mDisabledTunerList));
+        settings.setTunerConfigurations(new ArrayList<>(mTunerConfigurations));
+        settings.setIdentityBindings(bindings);
+        return settings;
+    }
+
+    public boolean isIdentityBindingsAvailable() { return mIdentityBindingsAvailable; }
+
+    public List<TunerIdentityBinding> getIdentityBindings()
+    {
+        mLock.lock();
+        try { return List.copyOf(mIdentityBindings); }
+        finally { mLock.unlock(); }
+    }
+
+    /** Discovery workers persist observed identity without rekeying existing tuner configuration. */
+    public void setIdentityBindings(List<TunerIdentityBinding> bindings)
+    {
+        List<TunerIdentityBinding> next = TunerIdentityBinding.snapshot(bindings);
+        mLock.lock();
+        try
+        {
+            if(!mIdentityBindingsAvailable)
+                throw new IllegalStateException("Tuner identity settings are unavailable");
+            if(next.equals(mIdentityBindings)) return;
+            try
+            {
+                // Discovery runs on the lifecycle worker. Commit ownership before starting a radio, while
+                // keeping native callbacks and their non-blocking failure handoffs outside settings I/O.
+                mSettingsStore.save(ApplicationSettingsStore.TUNER_SETTINGS, snapshotSettings(next));
+            }
+            catch(IOException | SQLException | RuntimeException failure)
+            {
+                // Forgetting an observed collision after one unit disappears could select the wrong radio.
+                // Retain the last committed cache and require settings repair before any further discovery.
+                mIdentityBindingsAvailable = false;
+                throw new IllegalStateException("Tuner identities could not be saved. Repair the tuner settings before restarting VCE.", failure);
+            }
+            mIdentityBindings = next;
+        }
+        finally { mLock.unlock(); }
     }
 
     /**

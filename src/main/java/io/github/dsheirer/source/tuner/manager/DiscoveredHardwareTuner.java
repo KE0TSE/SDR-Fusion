@@ -8,9 +8,28 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Shared lifecycle handoff for physical radios, independent of their native discovery backend. */
 public abstract class DiscoveredHardwareTuner extends DiscoveredTuner
 {
+    private volatile String mReceiverIdentity;
+    private volatile String mHardwareSerial = "";
+    private volatile boolean mIdentityBlocked;
     private volatile long mRuntimeGeneration;
     private volatile boolean mManagedRecovery;
     private final AtomicReference<RuntimeFailure> mRuntimeFailure = new AtomicReference<>();
+
+    protected final String persistentIdentity(String legacyIdentity)
+    {
+        String identity = mReceiverIdentity;
+        return identity != null ? identity : legacyIdentity;
+    }
+
+    void bindIdentity(String identity, String serial)
+    {
+        mReceiverIdentity = identity;
+        mHardwareSerial = serial;
+    }
+
+    String hardwareSerial() { return mHardwareSerial; }
+    void setIdentityBlocked(boolean blocked) { mIdentityBlocked = blocked; }
+    protected final boolean isIdentityBlocked() { return mIdentityBlocked; }
 
     void enableManagedRecovery() { mManagedRecovery = true; }
 
@@ -18,7 +37,7 @@ public abstract class DiscoveredHardwareTuner extends DiscoveredTuner
     public boolean isAvailable()
     {
         RuntimeFailure failure = mRuntimeFailure.get();
-        return (failure == null || failure.generation != mRuntimeGeneration) && super.isAvailable();
+        return !mIdentityBlocked && (failure == null || failure.generation != mRuntimeGeneration) && super.isAvailable();
     }
 
     /** Called on the lifecycle worker, never on the native/decoder callback that reported the failure. */

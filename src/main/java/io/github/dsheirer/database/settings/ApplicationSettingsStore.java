@@ -31,7 +31,7 @@ public class ApplicationSettingsStore
     public static final String TUNER_SETTINGS = "tuner.settings";
     public static final String P25_BANDPLAN_OVERRIDES = "p25.bandplan.overrides";
     private static final Logger mLog = LoggerFactory.getLogger(ApplicationSettingsStore.class);
-    private static final Map<PendingKey,String> PENDING_WRITES = new ConcurrentHashMap<>();
+    private static final Map<PendingKey,PendingWrite> PENDING_WRITES = new ConcurrentHashMap<>();
     private static final AtomicBoolean SAVE_PENDING = new AtomicBoolean();
     private final Path mDatabasePath;
     private final ObjectMapper mObjectMapper = new ObjectMapper()
@@ -106,12 +106,21 @@ public class ApplicationSettingsStore
 
     public void save(String key, Object value) throws IOException, SQLException
     {
-        saveJson(mDatabasePath, key, mObjectMapper.writeValueAsString(value));
+        String json = mObjectMapper.writeValueAsString(value);
+        PendingKey pendingKey = new PendingKey(mDatabasePath, key);
+        synchronized(ApplicationSettingsStore.class)
+        {
+            PendingWrite earlier = PENDING_WRITES.get(pendingKey);
+            saveJson(mDatabasePath, key, json);
+            // A durable save supersedes the snapshot that was already queued. An async enqueue made during
+            // this commit remains pending, even when it has equal JSON: it is a distinct later write.
+            if(earlier != null) PENDING_WRITES.remove(pendingKey, earlier);
+        }
     }
 
     public void saveLater(String key, Object value) throws IOException
     {
-        PENDING_WRITES.put(new PendingKey(mDatabasePath, key), mObjectMapper.writeValueAsString(value));
+        PENDING_WRITES.put(new PendingKey(mDatabasePath, key), new PendingWrite(mObjectMapper.writeValueAsString(value)));
         schedulePendingWrites();
     }
 
@@ -140,9 +149,9 @@ public class ApplicationSettingsStore
     {
         try
         {
-            for(Map.Entry<PendingKey,String> entry: Map.copyOf(PENDING_WRITES).entrySet())
+            for(Map.Entry<PendingKey,PendingWrite> entry: Map.copyOf(PENDING_WRITES).entrySet())
             {
-                saveJson(entry.getKey().databasePath(), entry.getKey().key(), entry.getValue());
+                saveJson(entry.getKey().databasePath(), entry.getKey().key(), entry.getValue().json);
                 PENDING_WRITES.remove(entry.getKey(), entry.getValue());
             }
         }
@@ -177,5 +186,12 @@ public class ApplicationSettingsStore
 
     private record PendingKey(Path databasePath, String key)
     {
+    }
+
+    /** Queue ownership uses object identity so equal-content enqueues cannot be removed by an older commit. */
+    private static final class PendingWrite
+    {
+        private final String json;
+        private PendingWrite(String json) { this.json = json; }
     }
 }

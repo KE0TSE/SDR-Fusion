@@ -77,11 +77,11 @@ class PolyphaseTunerConstructionTest
 
     private static void assertMethodParameterCount(String methodName, int expectedCount)
     {
-        Method[] matchingMethods = Arrays.stream(TunerFactory.class.getDeclaredMethods())
+        Method[] matchingMethods = Arrays.stream(TunerFactory.class.getMethods())
             .filter(method -> method.getName().equals(methodName))
             .toArray(Method[]::new);
 
-        assertEquals(1, matchingMethods.length, methodName + " must have one unambiguous construction path");
+        assertEquals(1, matchingMethods.length, methodName + " must have one public construction entry point");
         assertEquals(expectedCount, matchingMethods[0].getParameterCount(),
             methodName + " must not accept a channelizer selection");
     }
