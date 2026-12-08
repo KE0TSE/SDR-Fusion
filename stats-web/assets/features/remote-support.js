@@ -112,15 +112,19 @@ export function createRemoteSupportWorkspace({ node, iconGlyph, formField, uiSel
   const shared = node('div', 'remote-support-shared'); shared.hidden = true;
   const codeRow = node('div', 'remote-support-code-row ui-action-row ui-action-row-start');
   const codeHost = node('div', 'remote-support-code-host');
-  const copied = node('p', 'ui-form-state'); copied.setAttribute('role', 'status'); copied.hidden = true;
+  const copied = node('p', 'ui-notice'); copied.setAttribute('role', 'status'); copied.hidden = true;
   const copy = uiActionButton('Copy', 'icon-copy', async () => {
     if (!snapshot?.code || copy.disabled) return;
     copy.disabled = true; copied.hidden = true;
     try {
       await copyText(snapshot.code);
-      if (current()) { copied.textContent = 'Code copied.'; copied.hidden = false; }
+      if (current()) {
+        copied.classList.remove('ui-notice-danger'); copied.setAttribute('role', 'status');
+        copied.textContent = 'Code copied.'; copied.hidden = false;
+      }
     } catch (_) {
       if (current()) {
+        copied.classList.add('ui-notice-danger'); copied.setAttribute('role', 'alert');
         copied.textContent = 'The code could not be copied. Select the code to copy it.'; copied.hidden = false;
       }
     } finally { if (current()) copy.disabled = false; }

@@ -15,13 +15,13 @@ export function createActionWorkflow({ surface, feedback, controls = () =>
   const show = (state, message, error = null) => {
     if (renderFeedback) { renderFeedback(state, message, error); return; }
     if (!feedback) return;
-    feedback.classList.remove('ui-feedback', 'ui-feedback-loading', 'ui-feedback-error', 'ui-form-state');
+    feedback.classList.remove('ui-feedback', 'ui-feedback-loading', 'ui-feedback-error', 'ui-form-state', 'ui-notice');
     feedback.textContent = message;
     feedback.hidden = !message;
     feedback.setAttribute('role', state === 'error' ? 'alert' : 'status');
     feedback.setAttribute('aria-live', state === 'error' ? 'assertive' : 'polite');
     if (message) {
-      feedback.classList.add(state === 'status' ? 'ui-form-state' : 'ui-feedback');
+      feedback.classList.add(state === 'status' ? 'ui-notice' : 'ui-feedback');
       if (state !== 'status') feedback.classList.add(`ui-feedback-${state}`);
     }
   };

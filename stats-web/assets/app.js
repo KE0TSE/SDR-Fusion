@@ -18,7 +18,7 @@ import { formatP25RadioIdentifier, formatP25GroupIdentifier, p25IdentityFacts, p
 import * as pageLifecycle from './core/page-lifecycle.js';
 import { installIconHints, setIconHintDetails } from './core/icon-hints.js?v=9';
 import { createFormWorkflow } from './core/form-workflows.js?v=6';
-import { createActionWorkflow, actionFailureMessage } from './core/action-workflows.js?v=1';
+import { createActionWorkflow, actionFailureMessage } from './core/action-workflows.js?v=2';
 import { createMySettingsWorkspace } from './features/my-settings.js?v=5';
 import { createStatusAlertControl, receiverHealthDisabledCodesForSave } from './core/preference-controls.js?v=1';
 import { patchElementTree, reconcileKeyedChildren } from './core/dom-reconcile.js?v=1';
@@ -39,11 +39,11 @@ import { formatHexDecimal } from './core/call-value-format.js?v=1';
 import {
   createAliasList,
   createAliasListPopupTrigger as buildAliasListPopupTrigger
-} from './features/alias-list-create.js?v=16';
+} from './features/alias-list-create.js?v=17';
 import { radioReferenceLocalityCache } from './features/radioreference-locality-cache.js?v=1';
 import { openRadioReferenceConnect, radioReferencePremiumSignup } from './features/radioreference-connect.js?v=3';
 import { createActivityCallPlayback } from './features/activity-call-playback.js?v=2';
-import { createRecordingsFeature } from './features/recordings.js?v=85';
+import { createRecordingsFeature } from './features/recordings.js?v=86';
 import { spectrumSearchIdentityFacts, spectrumSearchMapDraft, spectrumSearchProtocolLabel } from './features/spectrum-search-data.js?v=1';
 import { createDiscoveryRadioReferenceContext, createDiscoveryRadioReferenceWait, discoveryRadioReferencePending, discoverySnapshotIsCurrent, discoveryCleanupAlreadyClosed, createDiscoveryCompletion, createDiscoveryAliasListChoice, discoveryAliasImportMatch, discoveryAliasImportTargets, discoveryRadioReferenceResult, discoveryRadioReferenceSystemUrl, ALIAS_LIST_NAME_MAX_LENGTH, discoveryAliasListName, discoveryAliasImportResults, discoveryAliasImportForSelection, importDiscoveryAliases } from './features/discovery-radioreference.js?v=19';
 import { requestChannelAction, requestChannelAdminMutation } from './core/channel-actions.js?v=2';
@@ -52,10 +52,10 @@ import { createSpectrumDisplayPreferences } from './core/spectrum-display-prefer
 import { createSpectrumAutoRange, spectrumTraceValue } from './features/spectrum-auto-range.js?v=4';
 import { createChannelSignalAutoRange } from './features/channel-signal-auto-range.js?v=2';
 import { smoothSpectrumValues } from './features/spectrum-smoothing.js?v=1';
-import { createAudioDock } from './core/audio-dock.js?v=54';
+import { createAudioDock } from './core/audio-dock.js?v=55';
 import { createAudioCommand, createAudioTransport, createAudioTiming, createAudioVolume, audioPlaybackAction } from './core/audio-controls.js?v=2';
 import { formatPagingToneSummary } from './core/call-audio-details.js?v=7';
-import { createRemoteSupportWorkspace, remoteSupportDescription } from './features/remote-support.js?v=6';
+import { createRemoteSupportWorkspace, remoteSupportDescription } from './features/remote-support.js?v=7';
 import { mountAccessWireframe } from './features/access-wireframe.js?v=2';
 import { WebCallPlayer } from './web-call-player.js?v=31';
 
@@ -8514,7 +8514,7 @@ async function prepareWorkspaceGuideSample(view, section, context) {
     ] : visualizerTour ? [
       import('./features/network-visualizer/index.js?v=75'), import('./guides/network-visualizer-presentation.js?v=2')
     ] : topics ? [
-      import('./features/alerts.js?v=26'), import('./guides/topics-presentation.js?v=2')
+      import('./features/alerts.js?v=27'), import('./guides/topics-presentation.js?v=2')
     ] : scanner ? [
       Promise.resolve(null), import('./guides/scanner-presentation.js?v=7')
     ] : main ? [
@@ -8526,7 +8526,7 @@ async function prepareWorkspaceGuideSample(view, section, context) {
     ] : tuners ? [
       Promise.resolve(null), import('./guides/tuners-presentation.js?v=3')
     ] : streaming ? [
-      import('./features/streaming.js?v=19'), import('./guides/streaming-presentation.js?v=4')
+      import('./features/streaming.js?v=20'), import('./guides/streaming-presentation.js?v=4')
     ] : [
       import('./features/radioreference-import.js?v=43'), import('./guides/radioreference-presentation.js?v=1')
     ]);
@@ -32372,7 +32372,7 @@ function streamingPageSurface(workspace) {
 
 async function renderStreaming() {
   const renderContext = captureRenderContext();
-  const { createStreamingWorkspace } = await import('./features/streaming.js?v=19');
+  const { createStreamingWorkspace } = await import('./features/streaming.js?v=20');
   if (!renderIsCurrent(renderContext)) return;
   const workspace = createStreamingWorkspace(streamingWorkspaceDependencies({ signal: renderContext.signal }));
   const surface = streamingPageSurface(workspace);
@@ -32385,7 +32385,7 @@ async function renderStreaming() {
 }
 
 async function renderAdminEncryptionKeys(renderContext) {
-  const { createEncryptionKeysWorkspace } = await import('./features/encryption-keys.js?v=1');
+  const { createEncryptionKeysWorkspace } = await import('./features/encryption-keys.js?v=2');
   if (!renderIsCurrent(renderContext)) return;
   const { table, jsonDocumentFetch, registerConnection } = administrationRequestDependencies(renderContext);
   const workspace = createEncryptionKeysWorkspace({ node, section, sectionActionHost, formField, uiSelectFrame,
@@ -32399,7 +32399,7 @@ async function renderAdminEncryptionKeys(renderContext) {
 
 async function renderAdminRemoteLinks(renderContext) {
   const { requestJson } = administrationRequestDependencies(renderContext);
-  const { createRemoteLinksWorkspace } = await import('./features/remote-links.js?v=25');
+  const { createRemoteLinksWorkspace } = await import('./features/remote-links.js?v=26');
   if (!renderIsCurrent(renderContext)) return;
   const workspace = createRemoteLinksWorkspace({
     node, formField, uiSelectFrame, uiToggleField, uiStatus, uiSegmentedControl, iconGlyph, remoteOriginIcon, createFormWorkflow,
@@ -32429,7 +32429,7 @@ function alertsWorkspaceDependencies(renderContext, view, overrides = {}) {
 }
 
 async function alertsWorkspace(renderContext, view, overrides = {}) {
-  const { createAlertsWorkspace } = await import('./features/alerts.js?v=26');
+  const { createAlertsWorkspace } = await import('./features/alerts.js?v=27');
   if (!renderIsCurrent(renderContext)) return;
   return createAlertsWorkspace(alertsWorkspaceDependencies(renderContext, view, overrides));
 }
@@ -32951,7 +32951,7 @@ async function renderTuners(options = {}) {
   const commonSampleBody = node('div', 'tuners-common-sample tuners-readout');
   commonMoreBody.append(commonLimitsBody);
   const deviceBody = node('div', 'tuners-setting-group-body');
-  const addTunerButton = node('button', 'ui-button ui-button-primary', 'Add tuner');
+  const addTunerButton = node('button', 'ui-button ui-button-primary', 'Add File');
   addTunerButton.type = 'button';
   addTunerButton.id = 'add-recording-tuner';
   addTunerButton.prepend(iconGlyph('icon-plus'));
@@ -32968,9 +32968,11 @@ async function renderTuners(options = {}) {
   const tunerListActions = node('div', 'tuners-sidebar-actions ui-action-row');
   tunerListActions.append(rescanUsbButton, tunerCount);
   const tunerListPanel = node('div', 'tuners-sidebar-panel');
-  const rescanFeedback = node('div');
+  const rescanFeedback = node('div', 'ui-inset-notice');
   rescanFeedback.hidden = true;
-  tunerListPanel.append(tunerListActions, rescanFeedback, listBody);
+  const tunerListTools = node('div');
+  tunerListTools.append(tunerListActions, rescanFeedback);
+  tunerListPanel.append(tunerListTools, listBody);
   const rescanWorkflow = createActionWorkflow({ surface: tunerListActions, feedback: rescanFeedback,
     controls: () => [rescanUsbButton] });
   const left = section('Receiver tuners', tunerListPanel, sectionActionHost(addTunerButton));
@@ -33119,13 +33121,11 @@ async function renderTuners(options = {}) {
 
   function openAddRecordingTuner() {
     const body = node('div', 'tuners-recordings-body');
-    const intro = node('p', 'tuners-recordings-hint',
-      'Files come from data/recording_tuners/. Nothing is uploaded.');
     const catalogBody = node('div', 'tuners-recordings-catalog');
     const rescanButton = node('button', 'ui-button ui-button-secondary', 'Rescan files');
     rescanButton.type = 'button';
     rescanButton.prepend(iconGlyph('icon-refresh'));
-    body.append(intro, rescanButton, catalogBody);
+    body.append(rescanButton, catalogBody);
     const modal = openTunerModal('Add recording tuner', body, {
       id: 'add-recording-tuner', className: 'tuners-recordings-modal',
       returnFocusSelector: '#add-recording-tuner', onClose: () => { recordingRequest += 1; }
@@ -33516,27 +33516,24 @@ async function renderTuners(options = {}) {
       id: 'restore-tuner-channels', returnFocusSelector: '#selected-tuner-restore', className: 'admin-modal'
     });
     if (!modal) return;
+    const workflow = createActionWorkflow({ surface: body, feedback: message, modal });
     later.addEventListener('click', modal.close);
     restore.addEventListener('click', () => {
-      later.disabled = true;
-      restore.disabled = true;
-      modal.setBusy(true);
-      message.textContent = 'Resuming channels…';
-      perform(() => restoreStoppedChannels(tuner).then((failed) => {
-        modal.setBusy(false);
-        modal.close();
-        if (failed.length) {
-          window.setTimeout(() => openChannelList('Couldn’t start', failed, '#selected-tuner-restore'), 0);
-        } else {
-          operationNotice = 'Eligible channels resumed';
-          renderSelection();
-        }
-      }).catch((error) => {
-        message.textContent = error.message || 'Could not resume channels';
-        later.disabled = false;
-        restore.disabled = false;
-        modal.setBusy(false);
-      }));
+      void perform(async () => {
+        if (workflow.isBusy()) return;
+        try {
+          const failed = await workflow.run(() => restoreStoppedChannels(tuner), {
+            pending: 'Resuming channels…', failure: 'Could not resume channels. Try again.'
+          });
+          modal.close();
+          if (failed.length) {
+            window.setTimeout(() => openChannelList('Couldn’t start', failed, '#selected-tuner-restore'), 0);
+          } else {
+            operationNotice = 'Eligible channels resumed';
+            renderSelection();
+          }
+        } catch (_) { /* Shared feedback keeps the prompt available for retry. */ }
+      });
     });
     modal.focus?.(restore);
   }
@@ -36475,7 +36472,7 @@ async function renderAdmin(options = {}) {
   else if (active === 'remote-links') await renderAdminRemoteLinks(renderContext);
   else if (active === 'encryption-keys') await renderAdminEncryptionKeys(renderContext);
   else if (active === 'notifications') {
-    const { createNotificationSettings } = await import('./features/notifications.js?v=1');
+    const { createNotificationSettings } = await import('./features/notifications.js?v=2');
     if (!renderIsCurrent(renderContext)) return;
     const workspace = createNotificationSettings({ ...alertsWorkspaceDependencies(renderContext, 'manage'),
       ...(renderContext.guideData ? { guideMode: true, requestJson } : {}) });

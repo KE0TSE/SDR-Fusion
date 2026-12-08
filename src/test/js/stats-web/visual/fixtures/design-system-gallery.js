@@ -25,7 +25,7 @@ import { createGalleryModalFoundation } from '/visual/modal-foundation-gallery.j
 import { openSetupGuide } from '/assets/core/setup-guide.js?v=22';
 import { createGuideDefinition } from '/assets/guides/catalog.js?v=37';
 import { openRadioReferenceConnect } from '/assets/features/radioreference-connect.js?v=3';
-import { createRemoteSupportWorkspace, remoteSupportDescription } from '/assets/features/remote-support.js?v=6';
+import { createRemoteSupportWorkspace, remoteSupportDescription } from '/assets/features/remote-support.js?v=7';
 
 
 

@@ -314,11 +314,16 @@ test('remote support groups its explanation and keeps start and code controls co
       await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.supportCodeCopied = text; }; });
       await workspace.getByRole('button', { name: 'Copy', exact: true }).click();
       await expect(workspace.getByText('Code copied.', { exact: true })).toBeVisible();
+      await expect(workspace.getByText('Code copied.', { exact: true })).toHaveClass('ui-notice');
       expect(await page.evaluate(() => window.supportCodeCopied)).toBe('482719356');
       await expect(workspace.getByLabel('Allow access for')).toBeHidden();
       await expect(workspace.getByRole('button', { name: 'Stop remote support', exact: true })).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await workspace.screenshot({ path: `build/playwright-results/remote-support-${theme}-${width}.png` });
+      await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('Clipboard unavailable'); }; });
+      await workspace.getByRole('button', { name: 'Copy', exact: true }).click();
+      await expect(workspace.getByRole('alert')).toHaveText('The code could not be copied. Select the code to copy it.');
+      await expect(workspace.getByRole('alert')).toHaveClass('ui-notice ui-notice-danger');
       await workspace.getByRole('button', { name: 'Stop remote support', exact: true }).click();
       await expect(workspace.getByRole('button', { name: 'Allow remote support', exact: true })).toBeEnabled();
       expect(app.writes).toEqual([{ action: 'start', duration_seconds: 0 }, { action: 'stop' }]);

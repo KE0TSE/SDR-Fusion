@@ -1,4 +1,4 @@
-import { createActionWorkflow } from '../core/action-workflows.js?v=1';
+import { createActionWorkflow } from '../core/action-workflows.js?v=2';
 import { ALERT_TRIGGERS, ALERT_PROTOCOL_FAMILIES, ALERT_FIELDS, ALERT_OPERATORS, ALERT_TEMPLATE_FIELDS, cloneAlert,
   newAlertRule, newAlertCondition, alertRuleDescription,
   alertSourceChoices, alertActivityChoices, alertToneChoices, alertActionLabel, alertPopupAction,

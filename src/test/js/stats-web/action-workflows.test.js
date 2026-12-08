@@ -92,7 +92,14 @@ async function main() {
   }
   const surface = element(), feedback = element();
   const workflow = createActionWorkflow({ surface, feedback, controls: [] });
+  feedback.classList.add('ui-form-state');
+  await workflow.run(async () => 1, { success: 'USB scan complete. Tuner list updated.' });
+  assert.equal(feedback.classList.contains('ui-notice'), true, 'Completed actions use the shared padded notice');
+  assert.equal(feedback.classList.contains('ui-form-state'), false, 'Action feedback replaces prior form state');
+  assert.equal(feedback.getAttribute('role'), 'status');
+  assert.equal(feedback.hidden, false);
   await assert.rejects(workflow.run(async () => 1, { onSuccess: () => { throw new Error('Readback failed'); } }));
+  assert.equal(feedback.classList.contains('ui-notice'), false, 'Retry feedback replaces the success surface');
   assert.match(feedback.textContent, /action completed.*view could not be updated/,
     'A failed readback must not claim the committed action failed');
   assert.equal(workflow.isBusy(), false);

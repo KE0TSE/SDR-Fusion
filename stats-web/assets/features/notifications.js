@@ -1,5 +1,5 @@
 import { createFormWorkflow } from '../core/form-workflows.js?v=6';
-import { createActionWorkflow } from '../core/action-workflows.js?v=1';
+import { createActionWorkflow } from '../core/action-workflows.js?v=2';
 
 const ROOT = '/api/v1/admin/alerts';
 const connectorName = connector => connector === 'smtp' ? 'Email' : 'Pushover';

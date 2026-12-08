@@ -316,16 +316,25 @@ test(`USB rescan waits for completion and keeps failures visible for retry in ${
   await page.goto('/app.html?view=tuners');
   await page.locator('html').evaluate((element, value) => { element.dataset.theme = value; }, theme);
   const button = page.getByRole('button', { name: 'Rescan USB', exact: true });
+  const expectPaddedFeedback = async (feedback) => {
+    await expect(feedback).toBeVisible();
+    const padding = await feedback.evaluate(element => {
+      const style = getComputedStyle(element);
+      return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat);
+    });
+    expect(padding.every(value => value >= 8)).toBe(true);
+  };
   await button.click();
   await expect(button).toBeDisabled();
-  await expect(page.getByText('Scanning USB tuners…', { exact: true })).toBeVisible();
+  await expectPaddedFeedback(page.getByText('Scanning USB tuners…', { exact: true }));
   expect(mutations.filter((item) => item.type === 'rescan')).toHaveLength(1);
   state.rescanPending = false;
-  await expect(page.getByText('USB scan complete. Tuner list updated.', { exact: true })).toBeVisible();
+  await expectPaddedFeedback(page.getByText('USB scan complete. Tuner list updated.', { exact: true }));
+  await page.screenshot({ path: testInfo.outputPath('usb-rescan-complete.png'), fullPage: true });
   await expect(button).toBeEnabled();
   state.rescanFailed = true;
   await button.click();
-  await expect(page.getByText(/USB scan could not recover every tuner/)).toBeVisible();
+  await expectPaddedFeedback(page.getByText(/USB scan could not recover every tuner/));
   await page.screenshot({ path: testInfo.outputPath('usb-rescan.png'), fullPage: true });
   await expect(button).toBeEnabled();
   state.rescanFailed = false;
@@ -374,7 +383,7 @@ test('receiver nickname saves and clears without changing tuner mode or hardware
   ]);
 });
 
-test('two-column tuner workspace keeps settings below signal and recordings in the Add tuner dialog', async ({ page }) => {
+test('two-column tuner workspace keeps settings below signal and recordings in the Add File dialog', async ({ page }) => {
   const mutations = [];
   const state = { currentTuner: operatorTuner() };
   await page.setViewportSize({ width: 1680, height: 1000 });
@@ -435,10 +444,13 @@ test('two-column tuner workspace keeps settings below signal and recordings in t
   await expect(page.getByRole('dialog', { name: 'Configure Airspy R2' })).toHaveCount(0);
 
   expect(state.recordingReads || 0).toBe(0);
-  await page.getByRole('button', { name: 'Add tuner' }).click();
+  await page.getByRole('button', { name: 'Add File' }).click();
   await expect(page.getByRole('dialog', { name: 'Add recording tuner' })).toBeVisible();
+  await expect(page.getByText('Files come from data/recording_tuners/. Nothing is uploaded.')).toHaveCount(0);
   await expect(page.getByRole('radio', { name: /debug-851.wav/ })).toBeChecked();
   await expect(page.getByText('3.73 GiB')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Add recording tuner' })
+    .screenshot({ path: test.info().outputPath('add-file.png') });
   await page.getByRole('button', { name: 'Add recording tuner', exact: true }).click();
   await expect.poll(() => mutations.at(-1)).toEqual({ type: 'recording', file_id: 'file-a',
     center_frequency_hz: 851_012_500 });
@@ -1191,6 +1203,7 @@ test('delayed restore failure reports only channels that could not start', async
   const restoring = page.getByRole('dialog', { name: 'Resume previous channels' });
   await restoring.getByRole('button', { name: 'Resume channels' }).click();
   await expect(restoring.getByText('Resuming channels…')).toBeVisible();
+  await expect(restoring.getByText('Resuming channels…')).toHaveClass(/ui-feedback-loading/);
   const failed = page.getByRole('dialog', { name: 'Couldn’t start' });
   await expect(failed).toContainText('City Dispatch');
   await expect(failed).not.toContainText('County Control');
@@ -1209,6 +1222,8 @@ test('restore operation error stays in the prompt without reporting success', as
   const restore = page.getByRole('dialog', { name: 'Resume previous channels' });
   await restore.getByRole('button', { name: 'Resume channels' }).click();
   await expect(restore.getByText('Tuner unavailable')).toBeVisible();
+  await expect(restore.getByText('Tuner unavailable')).toHaveClass(/ui-feedback-error/);
+  await expect(restore.getByRole('button', { name: 'Resume channels' })).toBeEnabled();
   await expect(page.getByText('Eligible channels resumed')).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: 'Couldn’t start' })).toHaveCount(0);
   expect(mutations.filter((mutation) => mutation.type === 'restore')).toHaveLength(1);
@@ -1275,7 +1290,7 @@ test(`recording tuner save keeps WAV and frequency drafts through failure and pr
     }));
   });
   await page.goto('/app.html?view=tuners');
-  await page.getByRole('button', { name: 'Add tuner', exact: true }).click();
+  await page.getByRole('button', { name: 'Add File', exact: true }).click();
   await page.locator('html').evaluate((element, value) => { element.dataset.theme = value; }, theme);
   const dialog = page.getByRole('dialog', { name: 'Add recording tuner', exact: true });
   const center = dialog.getByRole('spinbutton', { name: 'Center frequency (MHz)', exact: true });

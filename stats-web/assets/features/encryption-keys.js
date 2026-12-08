@@ -1,7 +1,7 @@
 // Reuse map: Administration owns navigation and the page heading. Shared sections,
 // responsive tables, browsing controls, modal forms and action workflows own the UI.
 import { createFormWorkflow } from '../core/form-workflows.js?v=6';
-import { createActionWorkflow } from '../core/action-workflows.js?v=1';
+import { createActionWorkflow } from '../core/action-workflows.js?v=2';
 
 const ROOT = '/api/v1/admin/encryption-keys';
 const REVISION = /^[0-9a-f]{64}$/;

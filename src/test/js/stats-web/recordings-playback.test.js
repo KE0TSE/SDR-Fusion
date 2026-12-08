@@ -86,7 +86,7 @@ function displayClock() {
 async function main() {
   const modulePath = path.resolve(process.argv[2] || path.resolve(__dirname,
     '../../../../stats-web/assets/features/recordings.js'));
-  const source = fs.readFileSync(modulePath, 'utf8').replace('../core/action-workflows.js?v=1',
+  const source = fs.readFileSync(modulePath, 'utf8').replace(/\.\.\/core\/action-workflows\.js\?v=\d+/,
     pathToFileURL(path.resolve(path.dirname(modulePath), '../core/action-workflows.js')).href);
   const labelsUrl = pathToFileURL(path.resolve(path.dirname(modulePath), '../core/system-labels.js')).href;
   const radioLabelsUrl = pathToFileURL(path.resolve(path.dirname(modulePath), '../core/radio-labels.js')).href;

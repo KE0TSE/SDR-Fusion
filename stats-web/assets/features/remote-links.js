@@ -1,4 +1,4 @@
-import { createActionWorkflow } from '../core/action-workflows.js?v=1';
+import { createActionWorkflow } from '../core/action-workflows.js?v=2';
 
 const ROOT = '/api/v1/admin/remote-links';
 const POLL_MS = 3000;

@@ -6,7 +6,7 @@ import { formatHexDecimal, formatVoiceQuality } from './call-value-format.js?v=1
 import { p25IdentityFacts, p25IdentifierText, p25RadioIdentityKnown, p25ServingSystemKey } from './radio-labels.js?v=8';
 import { callAudioDetailGroups } from './call-audio-details.js?v=7';
 import { createCallDisplayHangtimeField } from './call-display-settings.js?v=2';
-import { createActionWorkflow } from './action-workflows.js?v=1';
+import { createActionWorkflow } from './action-workflows.js?v=2';
 import { createPreferenceNumberInput, createRecordingClickModeSelect, listeningFieldDefinitions } from './preference-controls.js?v=1';
 
 /* Reuse map: global workspace composition; ui-button/ui-button-header/ui-disclosure-button/ui-icon-button, ui-segmented, ui-select,

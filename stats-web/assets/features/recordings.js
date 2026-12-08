@@ -5,7 +5,7 @@ import { formatSourceName } from '../core/source-names.js?v=1';
 import { formatHexDecimal } from '../core/call-value-format.js?v=1';
 import { callAudioDetailGroups } from '../core/call-audio-details.js?v=7';
 import { createFormWorkflow } from '../core/form-workflows.js?v=6';
-import { createActionWorkflow } from '../core/action-workflows.js?v=1';
+import { createActionWorkflow } from '../core/action-workflows.js?v=2';
 import { createRecordingPlayHistory } from '../core/recording-play-history.js?v=1';
 import { createCallDisplayRetention, DEFAULT_CALL_DISPLAY_HANGTIME_SECONDS,
   MAXIMUM_CALL_DISPLAY_HANGTIME_SECONDS } from '../core/call-display-retention.js?v=1';
