@@ -4,7 +4,7 @@ package io.github.dsheirer.controller.channel;
 import io.github.dsheirer.controller.channel.ChannelProcessingManager.TunerChannelAssignment;
 import io.github.dsheirer.source.tuner.channel.TunerChannelSource;
 import io.github.dsheirer.source.tuner.manager.DiscoveredTuner;
-import io.github.dsheirer.source.tuner.manager.DiscoveredUSBTuner;
+import io.github.dsheirer.source.tuner.manager.DiscoveredHardwareTuner;
 import io.github.dsheirer.source.tuner.manager.UsbTunerRecoveryListener;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
- * One process-local run-intent record per configured USB channel. Repeated failures update that record rather than
+ * One process-local run-intent record per configured hardware channel. Repeated failures update that record rather than
  * queueing starts or retaining old processing chains. Hardware recovery invokes this on its lifecycle worker;
  * source-stop notifications only mark an existing record and never start hardware.
  */
@@ -22,13 +22,13 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
 {
     interface Operations
     {
-        DiscoveredUSBTuner usbTuner(String identity);
-        DiscoveredUSBTuner currentUsbTuner(Channel channel);
+        DiscoveredHardwareTuner usbTuner(String identity);
+        DiscoveredHardwareTuner currentUsbTuner(Channel channel);
         List<TunerChannelAssignment> assignments(String identity);
         boolean isProcessing(Channel channel);
         boolean isStopping(Channel channel);
         void stopInterrupted(TunerChannelAssignment assignment) throws ChannelException;
-        void startRecovered(Channel channel, DiscoveredUSBTuner tuner) throws ChannelException;
+        void startRecovered(Channel channel, DiscoveredHardwareTuner tuner) throws ChannelException;
         boolean isClosed();
     }
 
@@ -53,7 +53,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
     void channelStarted(Channel channel, TunerChannelSource source, long incarnation)
     {
         if(!channel.isStandardChannel() || incarnation == 0) return;
-        DiscoveredUSBTuner tuner = mOperations.usbTuner(source.getTunerIdentity());
+        DiscoveredHardwareTuner tuner = mOperations.usbTuner(source.getTunerIdentity());
         if(tuner == null)
         {
             mIntents.remove(channel.getConfigurationId());
@@ -71,7 +71,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
         {
             if(intent.channel() != channel || intent.incarnation() != incarnation || intent.interrupted())
                 return intent;
-            DiscoveredUSBTuner tuner = mOperations.usbTuner(source.getTunerIdentity());
+            DiscoveredHardwareTuner tuner = mOperations.usbTuner(source.getTunerIdentity());
             if(tuner == null) return null;
             if(tuner == intent.tuner() && !current(intent)) return null;
             return new Intent(channel, tuner, incarnation, tuner.getRecoveryCancellationGeneration(), true, 0, 0);
@@ -84,7 +84,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
         mIntents.computeIfPresent(channel.getConfigurationId(), (_, intent) ->
         {
             if(intent.channel() != channel || intent.incarnation() != incarnation || intent.interrupted()) return intent;
-            DiscoveredUSBTuner tuner = mOperations.usbTuner(identity);
+            DiscoveredHardwareTuner tuner = mOperations.usbTuner(identity);
             if(tuner == null || !tuner.isEnabled() || tuner.getOperatorState() != DiscoveredTuner.OperatorState.LIVE)
                 return null;
             return tuner == intent.tuner() ? intent : new Intent(channel, tuner, incarnation,
@@ -139,7 +139,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
         synchronized(mLifecycle) { mIntents.clear(); }
     }
 
-    @Override public void tunerUnavailable(DiscoveredUSBTuner tuner)
+    @Override public void tunerUnavailable(DiscoveredHardwareTuner tuner)
     {
         if(mOperations.isClosed()) return;
         List<TunerChannelAssignment> interrupted = new ArrayList<>();
@@ -150,7 +150,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
                 Intent intent = mIntents.get(assignment.id());
                 if(intent == null || intent.channel() != assignment.channel() ||
                     intent.incarnation() != assignment.processingIncarnation()) continue;
-                DiscoveredUSBTuner actual = mOperations.currentUsbTuner(assignment.channel());
+                DiscoveredHardwareTuner actual = mOperations.currentUsbTuner(assignment.channel());
                 if(actual != null && actual != tuner) continue;
                 if(intent.tuner() == tuner && !current(intent))
                 {
@@ -167,7 +167,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
         stopInterrupted(interrupted);
     }
 
-    @Override public void tunerAvailable(DiscoveredUSBTuner tuner)
+    @Override public void tunerAvailable(DiscoveredHardwareTuner tuner)
     {
         if(mOperations.isClosed() || !tuner.isEnabled() || !tuner.isAvailable() ||
             tuner.getOperatorState() != DiscoveredTuner.OperatorState.LIVE) return;
@@ -224,7 +224,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
         }
     }
 
-    @Override public void tunerDisabled(DiscoveredUSBTuner tuner)
+    @Override public void tunerDisabled(DiscoveredHardwareTuner tuner)
     {
         synchronized(mLifecycle)
         {
@@ -233,7 +233,7 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
                 if(intent.tuner() != tuner) continue;
                 // A rotating source publishes its new identity just before the assignment callback. Reconcile that
                 // tiny window before applying a former owner's Disable/Setup cancellation to the wrong radio.
-                DiscoveredUSBTuner actual = mOperations.currentUsbTuner(intent.channel());
+                DiscoveredHardwareTuner actual = mOperations.currentUsbTuner(intent.channel());
                 if(actual != null && actual != tuner && actual.isEnabled() &&
                     actual.getOperatorState() == DiscoveredTuner.OperatorState.LIVE)
                     mIntents.replace(intent.channel().getConfigurationId(), intent, new Intent(intent.channel(),
@@ -270,6 +270,6 @@ final class UsbChannelRecoverySupport implements UsbTunerRecoveryListener
         return intent.tuner().getRecoveryCancellationGeneration() == intent.cancellationGeneration();
     }
 
-    private record Intent(Channel channel, DiscoveredUSBTuner tuner, long incarnation, long cancellationGeneration,
+    private record Intent(Channel channel, DiscoveredHardwareTuner tuner, long incarnation, long cancellationGeneration,
                           boolean interrupted, int failures, long retryAfter) { }
 }

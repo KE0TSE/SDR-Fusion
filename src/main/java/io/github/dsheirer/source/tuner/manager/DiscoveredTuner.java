@@ -84,7 +84,7 @@ public abstract class DiscoveredTuner implements ITunerErrorListener
                 setTunerStatus(TunerStatus.ENABLED);
                 return true;
             }
-            if(!(this instanceof DiscoveredUSBTuner))
+            if(!(this instanceof DiscoveredHardwareTuner))
             {
                 mEnabled = false;
                 mOperatorState = OperatorState.DISABLED;

@@ -154,6 +154,8 @@ public abstract class ControlRspDuo<T extends RspDuoTuner> extends ControlRsp<Rs
         }
         finally
         {
+            // Removal can invalidate this device before native Init has returned.
+            if(!hasDevice()) mStreaming = false;
             mStreamingLock.unlock();
         }
     }

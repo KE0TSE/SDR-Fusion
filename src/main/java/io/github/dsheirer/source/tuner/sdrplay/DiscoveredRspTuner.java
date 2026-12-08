@@ -21,14 +21,15 @@ package io.github.dsheirer.source.tuner.sdrplay;
 
 import io.github.dsheirer.source.tuner.TunerClass;
 import io.github.dsheirer.source.tuner.TunerFactory;
-import io.github.dsheirer.source.tuner.manager.DiscoveredTuner;
+import io.github.dsheirer.source.tuner.manager.DiscoveredHardwareTuner;
+import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
 
 /**
  * Discovered SDRplay RSP tuner
  */
-public abstract class DiscoveredRspTuner<R extends IControlRsp> extends DiscoveredTuner
+public abstract class DiscoveredRspTuner<R extends IControlRsp> extends DiscoveredHardwareTuner
 {
     private final DeviceInfo mDeviceInfo;
 
@@ -74,28 +75,25 @@ public abstract class DiscoveredRspTuner<R extends IControlRsp> extends Discover
         {
             try
             {
-                mTuner = TunerFactory.getRspTuner(getDeviceInfo(), this);
+                beginRuntime();
+                mTuner = createTuner();
+                mTuner.start();
+                tunerStarted();
             }
             catch(Exception se)
             {
-                setErrorMessage("Tuner unavailable [" + getId() + "]");
-                mTuner = null;
-            }
-
-            if(hasTuner())
-            {
-                try
-                {
-                    mTuner.start();
-                }
-                catch(Exception se)
-                {
-                    setErrorMessage("Error starting tuner [" + getId() + "]");
-                    mTuner = null;
-                }
+                setErrorMessage("Error starting tuner [" + getId() + "]");
             }
         }
     }
+
+    protected Tuner createTuner() throws Exception
+    {
+        return TunerFactory.getRspTuner(getDeviceInfo(), createRuntimeListener());
+    }
+
+    /** Paired RSPduo hardware attaches its slave bridge after the runtime has started. */
+    protected void tunerStarted() { }
 
     @Override
     public String getId()

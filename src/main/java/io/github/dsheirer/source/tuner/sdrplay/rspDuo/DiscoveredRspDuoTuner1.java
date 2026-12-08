@@ -20,11 +20,10 @@
 package io.github.dsheirer.source.tuner.sdrplay.rspDuo;
 
 import io.github.dsheirer.source.tuner.TunerFactory;
+import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
 import io.github.dsheirer.source.tuner.sdrplay.RspTuner;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * RSPduo Tuner 1 discovered tuner.
@@ -34,7 +33,6 @@ import org.slf4j.LoggerFactory;
  */
 public class DiscoveredRspDuoTuner1 extends DiscoveredRspTuner<IControlRspDuoTuner1>
 {
-    private static final Logger mLog = LoggerFactory.getLogger(DiscoveredRspTuner.class);
     public static final String RSP_DUO_ID_PREFIX = "RSPduo Tuner ";
     private MasterSlaveBridge mMasterSlaveBridge;
 
@@ -62,47 +60,13 @@ public class DiscoveredRspDuoTuner1 extends DiscoveredRspTuner<IControlRspDuoTun
      * Constructs and starts the tuner
      */
     @Override
-    public void start()
+    protected Tuner createTuner() throws Exception
     {
-        if(isEnabled() && !hasTuner())
-        {
-            try
-            {
-                if(mMasterSlaveBridge != null)
-                {
-                    mTuner = TunerFactory.getRspDuoTuner(getDeviceInfo(), this, mMasterSlaveBridge);
-
-                    if(mTuner instanceof RspTuner rspTuner &&
-                       rspTuner.getRspTunerController() instanceof RspDuoTuner1Controller rspDuoTuner1Controller)
-                    {
-                        mMasterSlaveBridge.setMaster(rspDuoTuner1Controller);
-                    }
-                }
-                else
-                {
-                    mTuner = TunerFactory.getRspTuner(getDeviceInfo(), this);
-                }
-            }
-            catch(Exception se)
-            {
-                setErrorMessage("Tuner unavailable [" + getId() + "]");
-                mTuner = null;
-            }
-
-            if(hasTuner())
-            {
-                try
-                {
-                    mTuner.start();
-                }
-                catch(Exception se)
-                {
-                    mLog.error("Error", se);
-                    setErrorMessage("Error starting tuner [" + getId() + "]");
-                    mTuner = null;
-                }
-            }
-        }
+        if(mMasterSlaveBridge == null) return super.createTuner();
+        RspTuner tuner = TunerFactory.getRspDuoTuner(getDeviceInfo(), createRuntimeListener(), mMasterSlaveBridge);
+        if(tuner.getRspTunerController() instanceof RspDuoTuner1Controller controller)
+            mMasterSlaveBridge.setMaster(controller);
+        return tuner;
     }
 
     @Override

@@ -182,21 +182,27 @@ public class TunerFactory
     public static RspTuner getRspTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener)
             throws SDRPlayException
     {
-        //API instance is retained across the lifecycle of the constructed device, so we only close it if we don't get
-        //a device from it.
-        SDRplay api = null;
+        return getRspTuner(deviceInfo, tunerErrorListener, SDRplay.createDeviceSession());
+    }
 
+    static RspTuner getRspTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener, SDRplay api)
+            throws SDRPlayException
+    {
         try
         {
-            api = new SDRplay();
+            return createRspTuner(deviceInfo, tunerErrorListener, api);
         }
-        catch(SDRPlayException se)
+        catch(SDRPlayException | RuntimeException | Error failure)
         {
-            mLog.info("Caught the exception here ...", se);
-            api = null;
+            releaseUnusedRspApi(api, failure);
+            throw failure;
         }
+    }
 
-        if(api != null && api.isAvailable())
+    private static RspTuner createRspTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener, SDRplay api)
+            throws SDRPlayException
+    {
+        if(api.isAvailable())
         {
             Device device = api.getDevice(deviceInfo);
 
@@ -281,8 +287,26 @@ public class TunerFactory
     public static RspTuner getRspDuoTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener,
                                          MasterSlaveBridge bridge) throws SDRPlayException
     {
-        SDRplay api = new SDRplay();
+        return getRspDuoTuner(deviceInfo, tunerErrorListener, bridge, SDRplay.createDeviceSession());
+    }
 
+    static RspTuner getRspDuoTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener,
+                                  MasterSlaveBridge bridge, SDRplay api) throws SDRPlayException
+    {
+        try
+        {
+            return createRspDuoTuner(deviceInfo, tunerErrorListener, bridge, api);
+        }
+        catch(SDRPlayException | RuntimeException | Error failure)
+        {
+            releaseUnusedRspApi(api, failure);
+            throw failure;
+        }
+    }
+
+    private static RspTuner createRspDuoTuner(DeviceInfo deviceInfo, ITunerErrorListener tunerErrorListener,
+                                            MasterSlaveBridge bridge, SDRplay api) throws SDRPlayException
+    {
         if(api.isAvailable())
         {
             Device device = api.getDevice(deviceInfo);
@@ -306,6 +330,12 @@ public class TunerFactory
         }
 
         throw new SDRPlayException("Unable to obtain RSPduo tuner");
+    }
+
+    private static void releaseUnusedRspApi(SDRplay api, Throwable failure)
+    {
+        try { api.releaseUnusedResources(); }
+        catch(RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
     }
 
     /**

@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -27,6 +29,179 @@ import org.junit.jupiter.api.Test;
 
 class TunerManagerUsbRescanTest
 {
+    @Test
+    void manualRequestDuringAutomaticScanCompletesOnlyAfterExplicitPass() throws Exception
+    {
+        CountDownLatch automaticStarted = new CountDownLatch(1), release = new CountDownLatch(1);
+        List<Boolean> modes = new ArrayList<>();
+        AtomicReference<Thread> scanThread = new AtomicReference<>();
+        TunerManager manager = new TunerManager(null)
+        {
+            @Override int discoverHardwareTuners(boolean explicit)
+            {
+                modes.add(explicit);
+                if(!explicit)
+                {
+                    scanThread.set(Thread.currentThread());
+                    automaticStarted.countDown();
+                    await(release);
+                }
+                else assertSame(scanThread.get(), Thread.currentThread());
+                return 1;
+            }
+        };
+        try
+        {
+            manager.startUsbRecoveryMonitoring();
+            assertTrue(automaticStarted.await(5, TimeUnit.SECONDS));
+            CompletableFuture<Integer> first = manager.requestUsbTunerRescan();
+            CompletableFuture<Integer> second = manager.requestUsbTunerRescan();
+            assertSame(first, second);
+            assertFalse(first.isDone());
+            assertNotSame(Thread.currentThread(), scanThread.get());
+            release.countDown();
+            assertEquals(1, first.get(5, TimeUnit.SECONDS));
+            assertEquals(List.of(false, true), modes);
+        }
+        finally { release.countDown(); manager.stop(); }
+    }
+
+    @Test
+    void completionCallbackCanRequestAFreshExplicitScanWithoutLosingAdmission() throws Exception
+    {
+        CountDownLatch firstStarted = new CountDownLatch(1), releaseFirst = new CountDownLatch(1);
+        AtomicInteger scans = new AtomicInteger();
+        TunerManager manager = new TunerManager(null)
+        {
+            @Override int discoverHardwareTuners(boolean explicit)
+            {
+                assertTrue(explicit);
+                int scan = scans.incrementAndGet();
+                if(scan == 1)
+                {
+                    firstStarted.countDown();
+                    await(releaseFirst);
+                }
+                return scan;
+            }
+        };
+        try
+        {
+            CompletableFuture<Integer> first = manager.requestUsbTunerRescan();
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS));
+            AtomicReference<CompletableFuture<Integer>> next = new AtomicReference<>();
+            CompletableFuture<Integer> completion = first.thenCompose(result -> {
+                CompletableFuture<Integer> requested = manager.requestUsbTunerRescan();
+                next.set(requested);
+                return requested;
+            });
+            releaseFirst.countDown();
+            assertEquals(1, first.get(5, TimeUnit.SECONDS));
+            assertEquals(2, completion.get(5, TimeUnit.SECONDS));
+            assertNotSame(first, next.get());
+            assertEquals(2, scans.get());
+        }
+        finally { releaseFirst.countDown(); manager.stop(); }
+    }
+
+    @Test
+    void explicitRescanIncludesBothBackendsOnOneLifecycleWorker() throws Exception
+    {
+        AtomicInteger usbScans = new AtomicInteger(), rspScans = new AtomicInteger();
+        AtomicReference<Thread> usbThread = new AtomicReference<>(), rspThread = new AtomicReference<>();
+        TunerManager manager = new TunerManager(null)
+        {
+            @Override int discoverUSBTuners(boolean explicit)
+            {
+                assertTrue(explicit);
+                usbScans.incrementAndGet();
+                usbThread.set(Thread.currentThread());
+                return 2;
+            }
+            @Override int discoverSdrPlayTuners(boolean explicit)
+            {
+                assertTrue(explicit);
+                rspScans.incrementAndGet();
+                rspThread.set(Thread.currentThread());
+                return 1;
+            }
+        };
+        try
+        {
+            assertEquals(3, manager.requestUsbTunerRescan().get(5, TimeUnit.SECONDS));
+            assertEquals(1, usbScans.get());
+            assertEquals(1, rspScans.get());
+            assertSame(usbThread.get(), rspThread.get());
+            assertNotSame(Thread.currentThread(), usbThread.get());
+        }
+        finally { manager.stop(); }
+    }
+
+    @Test
+    void unavailableUsbBackendDoesNotPreventSdrplayDiscovery() throws Exception
+    {
+        AtomicInteger rspScans = new AtomicInteger();
+        TunerManager manager = new TunerManager(null)
+        {
+            @Override int discoverUSBTuners(boolean explicit) { return USB_RESCAN_UNAVAILABLE; }
+            @Override int discoverSdrPlayTuners(boolean explicit) { rspScans.incrementAndGet(); return 1; }
+        };
+        try
+        {
+            assertEquals(1, manager.requestUsbTunerRescan().get(5, TimeUnit.SECONDS));
+            assertEquals(1, rspScans.get());
+        }
+        finally { manager.stop(); }
+    }
+
+    @Test
+    void failedUsbBackendStillScansSdrplayAndReportsIncompleteResult() throws Exception
+    {
+        AtomicInteger rspScans = new AtomicInteger();
+        TunerManager manager = new TunerManager(null)
+        {
+            @Override int discoverUSBTuners(boolean explicit) { return USB_RESCAN_FAILED; }
+            @Override int discoverSdrPlayTuners(boolean explicit) { rspScans.incrementAndGet(); return 1; }
+        };
+        try
+        {
+            assertEquals(TunerManager.USB_RESCAN_FAILED, manager.requestUsbTunerRescan().get(5, TimeUnit.SECONDS));
+            assertEquals(1, rspScans.get());
+        }
+        finally { manager.stop(); }
+    }
+
+    @Test
+    void automaticMonitoringIncludesSdrplayWithoutNativeHotplugNotifications() throws Exception
+    {
+        AtomicInteger usbScans = new AtomicInteger(), rspScans = new AtomicInteger();
+        CountDownLatch scanned = new CountDownLatch(1);
+        TunerManager manager = new TunerManager(null)
+        {
+            @Override int discoverUSBTuners(boolean explicit)
+            {
+                assertFalse(explicit);
+                usbScans.incrementAndGet();
+                return 0;
+            }
+            @Override int discoverSdrPlayTuners(boolean explicit)
+            {
+                assertFalse(explicit);
+                rspScans.incrementAndGet();
+                scanned.countDown();
+                return 1;
+            }
+        };
+        try
+        {
+            manager.startUsbRecoveryMonitoring();
+            assertTrue(scanned.await(5, TimeUnit.SECONDS));
+            assertEquals(1, usbScans.get());
+            assertEquals(1, rspScans.get());
+        }
+        finally { manager.stop(); }
+    }
+
     @Test
     void hotplugCallbackOnlyRecordsChangeAndExplicitScanRemainsBoundedOnFailure() throws Exception
     {
@@ -278,7 +453,7 @@ class TunerManagerUsbRescanTest
         }
 
         @Override
-        int discoverUSBTuners()
+        int discoverHardwareTuners(boolean explicit)
         {
             return mScan.getAsInt();
         }

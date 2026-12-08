@@ -20,6 +20,7 @@
 package io.github.dsheirer.source.tuner.sdrplay.rspDuo;
 
 import io.github.dsheirer.source.tuner.TunerFactory;
+import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 
@@ -57,46 +58,17 @@ public class DiscoveredRspDuoTuner2 extends DiscoveredRspTuner<IControlRspDuoTun
      * Constructs and starts the tuner
      */
     @Override
-    public void start()
+    protected Tuner createTuner() throws Exception
     {
-        if(isEnabled() && !hasTuner())
-        {
-            try
-            {
-                if(mMasterSlaveBridge != null)
-                {
-                    mTuner = TunerFactory.getRspDuoTuner(getDeviceInfo(), this, mMasterSlaveBridge);
-                }
-                else
-                {
-                    mTuner = TunerFactory.getRspTuner(getDeviceInfo(), this);
-                }
-            }
-            catch(Exception se)
-            {
-                setErrorMessage("Tuner unavailable [" + getId() + "]");
-                mTuner = null;
-            }
+        return mMasterSlaveBridge == null ? super.createTuner() :
+            TunerFactory.getRspDuoTuner(getDeviceInfo(), createRuntimeListener(), mMasterSlaveBridge);
+    }
 
-            if(hasTuner())
-            {
-                try
-                {
-                    mTuner.start();
-
-                    if(mMasterSlaveBridge != null &&
-                            mTuner.getTunerController() instanceof RspDuoTuner2Controller rspDuoTuner2Controller)
-                    {
-                        mMasterSlaveBridge.setSlave(rspDuoTuner2Controller);
-                    }
-                }
-                catch(Exception se)
-                {
-                    setErrorMessage("Error starting tuner [" + getId() + "]");
-                    mTuner = null;
-                }
-            }
-        }
+    @Override
+    protected void tunerStarted()
+    {
+        if(mMasterSlaveBridge != null && getTuner().getTunerController() instanceof RspDuoTuner2Controller controller)
+            mMasterSlaveBridge.setSlave(controller);
     }
 
     @Override

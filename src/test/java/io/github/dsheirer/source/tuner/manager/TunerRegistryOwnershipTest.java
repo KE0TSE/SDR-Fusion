@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import io.github.dsheirer.source.tuner.TunerClass;
+import io.github.dsheirer.source.tuner.ITunerErrorListener;
 import io.github.dsheirer.source.tuner.sdrplay.api.DeviceSelectionMode;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
@@ -12,40 +13,59 @@ import io.github.dsheirer.source.tuner.sdrplay.rspDuo.DiscoveredRspDuoTuner1;
 import io.github.dsheirer.source.tuner.sdrplay.rspDuo.DiscoveredRspDuoTuner2;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class TunerRegistryOwnershipTest
 {
     @Test
-    void removalOfEitherRspDuoHalfRetiresBothWithoutAStartupCommand() throws Exception
+    void removalOfEitherRspDuoHalfRetainsBothIdentitiesForLifecycleWorkerRecovery()
     {
         for(boolean removeMaster: new boolean[]{true,false})
         {
-            CountDownLatch stopped = new CountDownLatch(2);
+            AtomicInteger stopped = new AtomicInteger();
             DeviceInfo masterInfo = new DeviceInfo(DeviceType.RSPduo, "paired-removal-test");
             masterInfo.setDeviceSelectionMode(DeviceSelectionMode.MASTER_TUNER_1);
             DeviceInfo slaveInfo = masterInfo.copy();
             slaveInfo.setDeviceSelectionMode(DeviceSelectionMode.SLAVE_TUNER_2);
-            var master = new DiscoveredRspDuoTuner1(masterInfo)
+            class Master extends DiscoveredRspDuoTuner1
             {
+                Master() { super(masterInfo); }
+                ITunerErrorListener listener() { return createRuntimeListener(); }
                 @Override public void start() { throw new AssertionError("removal cannot start hardware"); }
-                @Override public void stop() { stopped.countDown(); }
-            };
-            var slave = new DiscoveredRspDuoTuner2(slaveInfo)
+                @Override public void stop() { stopped.incrementAndGet(); }
+            }
+            class Slave extends DiscoveredRspDuoTuner2
             {
+                Slave() { super(slaveInfo); }
+                ITunerErrorListener listener() { return createRuntimeListener(); }
                 @Override public void start() { throw new AssertionError("removal cannot start hardware"); }
-                @Override public void stop() { stopped.countDown(); }
-            };
-            var registry = new TunerManager(null).getDiscoveredTunerRegistry();
-            registry.add(master);
-            registry.add(slave);
-            if(removeMaster) master.tunerRemoved();
-            else slave.tunerRemoved();
-            assertTrue(registry.snapshot().isEmpty());
-            assertTrue(stopped.await(2, TimeUnit.SECONDS));
+                @Override public void stop() { stopped.incrementAndGet(); }
+            }
+            TunerManager manager = new TunerManager(null);
+            try
+            {
+                Master master = new Master();
+                Slave slave = new Slave();
+                ((DiscoveredHardwareTuner)master).enableManagedRecovery();
+                ((DiscoveredHardwareTuner)slave).enableManagedRecovery();
+                var registry = manager.getDiscoveredTunerRegistry();
+                registry.add(master);
+                registry.add(slave);
+                if(removeMaster) master.listener().tunerRemoved();
+                else slave.listener().tunerRemoved();
+                assertEquals(0, stopped.get(), "The hardware callback must not stop either logical tuner");
+                assertEquals(2, registry.snapshot().size());
+
+                manager.processUsbRuntimeFailures();
+                assertEquals(2, stopped.get());
+                assertEquals(2, registry.snapshot().size(), "Reconnect needs both persisted logical identities");
+                assertSame(master, registry.find(master.getId()));
+                assertSame(slave, registry.find(slave.getId()));
+                assertFalse(master.isAvailable());
+                assertFalse(slave.isAvailable());
+            }
+            finally { manager.stop(); }
         }
     }
 

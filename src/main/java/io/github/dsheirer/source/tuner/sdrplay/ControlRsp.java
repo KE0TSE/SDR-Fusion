@@ -42,7 +42,7 @@ import org.slf4j.LoggerFactory;
 public abstract class ControlRsp<T extends Device> implements IControlRsp
 {
     private static final Logger mLog = LoggerFactory.getLogger(ControlRsp.class);
-    private T mDevice;
+    private volatile T mDevice;
     protected RspSampleRate mSampleRate = RspSampleRate.RATE_8_000;
     protected int mLNA;
     protected int mBasebandGainReduction;
@@ -50,9 +50,9 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
     private IStreamListener mStreamListener;
     protected WeakReference<ITunerStatusListener> mGainOverloadReference;
 
-    //Streaming control lock and boolean status indicator.  Access to the boolean indicator is protected by the lock.
+    //Commands serialize streaming changes; native removal only invalidates the visible device/stream state.
     protected ReentrantLock mStreamingLock = new ReentrantLock();
-    protected boolean mStreaming = false;
+    protected volatile boolean mStreaming = false;
 
     /**
      * Constructs an instance
@@ -96,7 +96,8 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
         if(hasDevice())
         {
             stopStream();
-            getDevice().release();
+            T device = getDevice();
+            if(device != null) device.release();
             clearDevice();
         }
     }
@@ -138,6 +139,8 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
         }
         finally
         {
+            // A removal callback can finish while the native Init call is still returning.
+            if(!hasDevice()) mStreaming = false;
             mStreamingLock.unlock();
         }
     }
@@ -187,18 +190,9 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
     @Override
     public void deviceRemoved()
     {
+        // Native callbacks must not wait for a command that may itself be waiting for callbacks to finish.
         clearDevice();
-
-        mStreamingLock.lock();
-
-        try
-        {
-            mStreaming = false;
-        }
-        finally
-        {
-            mStreamingLock.unlock();
-        }
+        mStreaming = false;
     }
 
     /**

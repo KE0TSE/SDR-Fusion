@@ -57,7 +57,8 @@ public class SDRplay
      * Foreign memory arena allocation resource scope.  We use a shared arena with a lifetime bounded by the
      * lifetime of this API.
      */
-    private final Arena mSharedArena = Arena.ofShared();
+    private final Arena mSharedArena;
+    private boolean mDeviceEverSelected;
 
     /**
      * Indicates if libsdrplay_api.xx library was found and loaded.
@@ -90,6 +91,18 @@ public class SDRplay
      */
     public SDRplay() throws SDRPlayException
     {
+        this(true);
+    }
+
+    /** Device sessions share the native API lifetime owned by the manager's root instance. */
+    public static SDRplay createDeviceSession() throws SDRPlayException
+    {
+        return new SDRplay(false);
+    }
+
+    private SDRplay(boolean closeNativeOnFailure) throws SDRPlayException
+    {
+        this(Arena.ofShared());
         mSdrplayLibraryLoaded = SDRPlayLibraryHelper.LOADED;
 
         if(mSdrplayLibraryLoaded)
@@ -107,19 +120,8 @@ public class SDRplay
             }
             catch(SDRPlayException | RuntimeException | LinkageError failure)
             {
-                // The caller has no instance to close when construction fails. Release only resources opened here.
-                try
-                {
-                    if(opened) sdrplay_api_h.sdrplay_api_Close();
-                }
-                catch(RuntimeException | LinkageError closeFailure)
-                {
-                    failure.addSuppressed(closeFailure);
-                }
-                finally
-                {
-                    mSharedArena.close();
-                }
+                cleanupFailedOpen(mSharedArena, opened, closeNativeOnFailure,
+                    () -> sdrplay_api_h.sdrplay_api_Close(), failure);
                 throw failure;
             }
         }
@@ -146,6 +148,47 @@ public class SDRplay
         }
     }
 
+    /** Local-resource constructor for native-free ownership tests. */
+    protected SDRplay(Arena arena)
+    {
+        mSharedArena = arena;
+    }
+
+    static void cleanupFailedOpen(Arena arena, boolean opened, boolean closeNativeOnFailure,
+                                  Runnable closeNativeApi, Throwable failure)
+    {
+        try
+        {
+            if(opened && closeNativeOnFailure) closeNativeApi.run();
+        }
+        catch(RuntimeException | LinkageError closeFailure)
+        {
+            failure.addSuppressed(closeFailure);
+        }
+        finally
+        {
+            arena.close();
+        }
+    }
+
+    /**
+     * Releases an abandoned construction scope without closing the process-wide native API. Once selection has
+     * succeeded or callbacks have been installed, their quiescence must be established separately before cleanup.
+     */
+    public synchronized boolean releaseUnusedResources()
+    {
+        if(mDeviceEverSelected || !mDeviceCallbackFunctionsMap.isEmpty()) return false;
+        if(mSharedArena.scope().isAlive()) mSharedArena.close();
+        mAvailable = false;
+        mSdrplayLibraryLoaded = false;
+        return true;
+    }
+
+    protected final synchronized void nativeDeviceSelected()
+    {
+        mDeviceEverSelected = true;
+    }
+
     /**
      * Open Shared Memory Arena for this API instance
      */
@@ -161,7 +204,22 @@ public class SDRplay
      */
     public List<DeviceInfo> getDeviceInfos() throws SDRPlayException
     {
-        return DeviceFactory.parseDeviceInfos(getDeviceStructures());
+        return snapshotDeviceInfos(this::getDeviceStructures);
+    }
+
+    @FunctionalInterface
+    interface DeviceEnumeration
+    {
+        List<IDeviceStruct> enumerate(Arena arena) throws SDRPlayException;
+    }
+
+    /** Inventory values outlive this call; their temporary native descriptors must not. */
+    static List<DeviceInfo> snapshotDeviceInfos(DeviceEnumeration enumeration) throws SDRPlayException
+    {
+        try(Arena arena = Arena.ofConfined())
+        {
+            return DeviceFactory.parseDeviceInfos(enumeration.enumerate(arena));
+        }
     }
 
     /**
@@ -171,12 +229,18 @@ public class SDRplay
      */
     public List<IDeviceStruct> getDeviceStructures() throws SDRPlayException
     {
+        // Selected devices retain their descriptor for the lifetime of this API instance.
+        return getDeviceStructures(getSharedArena());
+    }
+
+    private List<IDeviceStruct> getDeviceStructures(Arena arena) throws SDRPlayException
+    {
         List<IDeviceStruct> deviceStructs = new ArrayList<>();
 
         //Get a version-correct array of DeviceT structures
-        MemorySegment devicesArray = DeviceFactory.createDeviceArray(getVersion(), getSharedArena());
+        MemorySegment devicesArray = DeviceFactory.createDeviceArray(getVersion(), arena);
 
-        MemorySegment deviceCount = getSharedArena().allocate(ValueLayout.JAVA_INT);
+        MemorySegment deviceCount = arena.allocate(ValueLayout.JAVA_INT);
 
         Status status = Status.fromValue(sdrplay_api_h.sdrplay_api_GetDevices(devicesArray, deviceCount,
                 sdrplay_api_h.SDRPLAY_MAX_DEVICES()));
@@ -272,10 +336,11 @@ public class SDRplay
      * @throws SDRPlayException if the device argument was not created by this API instance or if unable to lock or
      * unlock the device API for exclusive use, or if unable to select the device.
      */
-    public void select(MemorySegment memorySegment) throws SDRPlayException
+    public synchronized void select(MemorySegment memorySegment) throws SDRPlayException
     {
         lockDeviceApi();
         Status selectStatus = Status.fromValue(sdrplay_api_h.sdrplay_api_SelectDevice(memorySegment));
+        if(selectStatus.success()) nativeDeviceSelected();
         unlockDeviceApi();
 
         if(selectStatus.fail())

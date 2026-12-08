@@ -307,7 +307,6 @@ public abstract class RspTunerController<I extends IControlRsp> extends TunerCon
     @Override
     public void processDeviceRemoval(TunerSelect tunerSelect)
     {
-        mLog.info("Processing device removal for tuner [" + tunerSelect + "] controller class [" + getClass().getSimpleName() + "]");
         //Command the control RSP to nullify the device so that we cease all attempts to control the device via the API
         if(getControlRsp() != null)
         {

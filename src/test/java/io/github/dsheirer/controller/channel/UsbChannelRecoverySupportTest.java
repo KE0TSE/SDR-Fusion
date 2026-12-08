@@ -10,6 +10,11 @@ import io.github.dsheirer.source.tuner.TunerClass;
 import io.github.dsheirer.source.tuner.channel.TunerChannel;
 import io.github.dsheirer.source.tuner.channel.TunerChannelSource;
 import io.github.dsheirer.source.tuner.manager.DiscoveredUSBTuner;
+import io.github.dsheirer.source.tuner.manager.DiscoveredHardwareTuner;
+import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
+import io.github.dsheirer.source.tuner.sdrplay.IControlRsp;
+import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
+import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +26,48 @@ import org.junit.jupiter.api.Test;
 
 class UsbChannelRecoverySupportTest
 {
+    @Test void rspReconnectRestoresConfiguredChannelsAndHonorsStopAndDisable()
+    {
+        Harness h = new Harness();
+        FakeRsp rsp = h.rsp("rsp-reconnect");
+        FakeUsb usb = h.usb("usb");
+        Channel control = h.running("RSP control", rsp, true);
+        Channel stopped = h.running("Explicitly stopped", rsp, true);
+        Channel other = h.running("USB control", usb, true);
+        h.running("Temporary RSP call", rsp, false);
+
+        h.support.tunerUnavailable(rsp);
+        assertTrue(h.support.isPending(control.getConfigurationId()));
+        assertSame(usb, h.active.get(other));
+        h.support.cancel(stopped.getConfigurationId());
+        h.support.tunerAvailable(rsp);
+        assertEquals(List.of(control), h.started);
+        assertSame(rsp, h.active.get(control));
+
+        h.support.tunerUnavailable(rsp);
+        rsp.setEnabled(false);
+        // Model re-enabling before the next scan: the explicit Disable still cancels older recovery intent.
+        h.support.tunerAvailable(rsp);
+        assertFalse(h.support.isPending(control.getConfigurationId()));
+        assertEquals(List.of(control), h.started);
+    }
+
+    @Test void rotatingUsbChannelRetainsRecoveryWhenItsCurrentOwnerIsAnRsp()
+    {
+        Harness h = new Harness();
+        FakeUsb former = h.usb("usb");
+        FakeRsp current = h.rsp("rsp-rotation");
+        Channel channel = h.running("Rotating control", former, true);
+        h.active.put(channel, current);
+        h.support.sourceAssigned(channel, current.getId(), channel.getProcessingIncarnation());
+        former.holdForSetup();
+        h.support.tunerDisabled(former);
+        h.support.tunerUnavailable(current);
+        h.support.tunerAvailable(current);
+        assertEquals(List.of(channel), h.started);
+        assertSame(current, h.active.get(channel));
+    }
+
     @Test void reconnectRestartsOnlyPreviouslyRunningConfiguredChannelsOnTheirOriginalUsbOwner()
     {
         Harness h = new Harness();
@@ -220,8 +267,8 @@ class UsbChannelRecoverySupportTest
 
     private static class Harness implements UsbChannelRecoverySupport.Operations
     {
-        final Map<String,FakeUsb> tuners = new HashMap<>();
-        final Map<Channel,FakeUsb> active = new java.util.concurrent.ConcurrentHashMap<>();
+        final Map<String,DiscoveredHardwareTuner> tuners = new HashMap<>();
+        final Map<Channel,DiscoveredHardwareTuner> active = new java.util.concurrent.ConcurrentHashMap<>();
         final List<Channel> started = new ArrayList<>();
         final AtomicLong clock = new AtomicLong(1);
         final UsbChannelRecoverySupport support = new UsbChannelRecoverySupport(new Object(), this, clock::get);
@@ -233,8 +280,14 @@ class UsbChannelRecoverySupportTest
         Runnable assignmentsSnapshotHook;
 
         FakeUsb usb(String id) { FakeUsb usb = new FakeUsb(id); tuners.put(id, usb); return usb; }
-        FakeSource source(FakeUsb usb) { return new FakeSource(usb.getId()); }
-        Channel running(String name, FakeUsb usb, boolean standard)
+        FakeRsp rsp(String serial)
+        {
+            FakeRsp rsp = new FakeRsp(serial);
+            tuners.put(rsp.getId(), rsp);
+            return rsp;
+        }
+        FakeSource source(DiscoveredHardwareTuner usb) { return new FakeSource(usb.getId()); }
+        Channel running(String name, DiscoveredHardwareTuner usb, boolean standard)
         {
             Channel channel = new Channel(name, standard ? Channel.ChannelType.STANDARD : Channel.ChannelType.TRAFFIC);
             channel.activateProcessingIncarnation(++incarnation);
@@ -242,8 +295,8 @@ class UsbChannelRecoverySupportTest
             support.channelStarted(channel, source(usb), incarnation);
             return channel;
         }
-        @Override public DiscoveredUSBTuner usbTuner(String identity) { return tuners.get(identity); }
-        @Override public DiscoveredUSBTuner currentUsbTuner(Channel channel) { return active.get(channel); }
+        @Override public DiscoveredHardwareTuner usbTuner(String identity) { return tuners.get(identity); }
+        @Override public DiscoveredHardwareTuner currentUsbTuner(Channel channel) { return active.get(channel); }
         @Override public List<TunerChannelAssignment> assignments(String identity)
         {
             List<TunerChannelAssignment> snapshot = active.entrySet().stream()
@@ -262,7 +315,7 @@ class UsbChannelRecoverySupportTest
             if(assignment.channel().getProcessingIncarnation() == assignment.processingIncarnation())
                 active.remove(assignment.channel());
         }
-        @Override public void startRecovered(Channel channel, DiscoveredUSBTuner tuner) throws ChannelException
+        @Override public void startRecovered(Channel channel, DiscoveredHardwareTuner tuner) throws ChannelException
         {
             attempts++;
             if(failStart) throw new ChannelException("injected startup failure");
@@ -273,9 +326,9 @@ class UsbChannelRecoverySupportTest
                 catch(InterruptedException exception) { Thread.currentThread().interrupt(); throw new AssertionError(exception); }
             }
             channel.activateProcessingIncarnation(++incarnation);
-            active.put(channel, (FakeUsb)tuner);
+            active.put(channel, tuner);
             started.add(channel);
-            support.channelStarted(channel, source((FakeUsb)tuner), incarnation);
+            support.channelStarted(channel, source(tuner), incarnation);
         }
         @Override public boolean isClosed() { return false; }
     }
@@ -288,6 +341,16 @@ class UsbChannelRecoverySupportTest
         @Override public boolean isAvailable() { return true; }
         @Override public boolean isEnabled() { return true; }
         @Override public OperatorState getOperatorState() { return OperatorState.LIVE; }
+        @Override public void stop() { }
+    }
+
+    private static class FakeRsp extends DiscoveredRspTuner<IControlRsp>
+    {
+        FakeRsp(String serial) { super(new DeviceInfo(DeviceType.RSP1B, serial)); }
+        @Override public boolean isAvailable() { return true; }
+        @Override public boolean isEnabled() { return true; }
+        @Override public OperatorState getOperatorState() { return OperatorState.LIVE; }
+        @Override public void start() { }
         @Override public void stop() { }
     }
 

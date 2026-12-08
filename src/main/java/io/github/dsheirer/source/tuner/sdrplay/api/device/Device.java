@@ -166,6 +166,12 @@ public abstract class Device<T extends CompositeParameters<?,?>, R extends RspTu
             mSelected = false;
             getAPI().release(getDeviceMemorySegment());
         }
+        else if(!isInitialized())
+        {
+            // A failed SelectDevice never registered callbacks or acquired native device ownership. Repeated
+            // busy-device retries must release that unused Java arena without closing the shared native API.
+            getAPI().releaseUnusedResources();
+        }
     }
 
     /**

@@ -22,25 +22,20 @@ package io.github.dsheirer.source.tuner.manager;
 import io.github.dsheirer.source.SourceException;
 import io.github.dsheirer.source.tuner.TunerClass;
 import io.github.dsheirer.source.tuner.TunerFactory;
-import io.github.dsheirer.source.tuner.ITunerErrorListener;
 import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.usb.USBTunerController;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A USB tuner that is discovered during the USB device traversal process that has a VID and PID that match a known
  * USB tuner type that is currently supported by the software.
  */
-public class DiscoveredUSBTuner extends DiscoveredTuner
+public class DiscoveredUSBTuner extends DiscoveredHardwareTuner
 {
     private Logger mLog = LoggerFactory.getLogger(DiscoveredUSBTuner.class);
     private TunerClass mTunerClass;
     private USBTunerController mRetiredController;
-    private volatile long mRuntimeGeneration;
-    private volatile boolean mManagedRecovery;
-    private final AtomicReference<RuntimeFailure> mRuntimeFailure = new AtomicReference<>();
     private int mDeviceAddress = -1;
     private int mBus;
     private String mPortAddress;
@@ -59,66 +54,19 @@ public class DiscoveredUSBTuner extends DiscoveredTuner
 
     void setDeviceAddress(int address) { mDeviceAddress = address; }
 
-    void enableManagedRecovery() { mManagedRecovery = true; }
-
     @Override
-    public boolean isAvailable()
+    boolean isSameAttachment(DiscoveredHardwareTuner candidate)
     {
-        RuntimeFailure failure = mRuntimeFailure.get();
-        return (failure == null || failure.generation != mRuntimeGeneration) && super.isAvailable();
-    }
-
-    /** Called on the lifecycle worker, never on the native/decoder callback that reported the failure. */
-    boolean publishRuntimeFailure()
-    {
-        RuntimeFailure failure = mRuntimeFailure.get();
-        if(failure == null) return false;
-        boolean[] accepted = {false};
-        withLifecycleLock(() -> {
-            if(failure.generation == mRuntimeGeneration && isEnabled())
-            {
-                markErrorMessage(failure.message);
-                accepted[0] = true;
-            }
-            // Keep the allocation gate closed while waiting for a concurrent settings operation to release it.
-            mRuntimeFailure.compareAndSet(failure, null);
-        });
-        return accepted[0];
-    }
-
-    void markRecoveryNeeded(String message)
-    {
-        withLifecycleLock(() -> { if(isEnabled()) markErrorMessage(message); });
-    }
-
-    private void reportRuntimeFailure(long generation, String message)
-    {
-        if(generation != mRuntimeGeneration) return;
-        if(mManagedRecovery)
-        {
-            // One latest-value slot per physical radio: a burst of callbacks never waits for cleanup, channels, UI
-            // observers or the USB worker, and it cannot create an unbounded recovery queue.
-            RuntimeFailure pending = mRuntimeFailure.get();
-            if(generation == mRuntimeGeneration && (pending == null || pending.generation <= generation))
-                mRuntimeFailure.compareAndSet(pending, new RuntimeFailure(generation, message));
-        }
-        else
-        {
-            withLifecycleLock(() -> {
-                if(generation == mRuntimeGeneration) DiscoveredUSBTuner.this.setErrorMessage(message);
-            });
-        }
-    }
-
-    boolean isSameAttachment(DiscoveredUSBTuner other)
-    {
+        if(!(candidate instanceof DiscoveredUSBTuner other)) return false;
         return isAt(other.getBus(), other.getPortAddress()) && getTunerClass() == other.getTunerClass() &&
             mDeviceAddress == other.mDeviceAddress;
     }
 
     /** A new attachment at the same port reuses saved settings and the operator's current mode. */
-    void recoverAttachment(DiscoveredUSBTuner attached)
+    @Override
+    void recoverAttachment(DiscoveredHardwareTuner candidate)
     {
+        DiscoveredUSBTuner attached = (DiscoveredUSBTuner)candidate;
         withLifecycleLock(() -> {
             mDeviceAddress = attached.mDeviceAddress;
             if(!isEnabled()) return;
@@ -182,7 +130,7 @@ public class DiscoveredUSBTuner extends DiscoveredTuner
                 if(!isUsbStopComplete())
                     throw new SourceException("Previous USB shutdown did not finish. Restart the receiver before retrying.");
                 mRetiredController = null;
-                mRuntimeGeneration++;
+                beginRuntime();
                 mTuner = createTuner();
                 mTuner.start();
             }
@@ -201,39 +149,21 @@ public class DiscoveredUSBTuner extends DiscoveredTuner
         return TunerFactory.getUsbTuner(getTunerClass(), getPortAddress(), getBus(), createRuntimeListener());
     }
 
-    protected ITunerErrorListener createRuntimeListener()
-    {
-        long generation = mRuntimeGeneration;
-        return new ITunerErrorListener()
-        {
-            @Override public void setErrorMessage(String message)
-            {
-                reportRuntimeFailure(generation, message);
-            }
-            @Override public void tunerRemoved()
-            {
-                if(mManagedRecovery) reportRuntimeFailure(generation, "USB radio disconnected");
-                else withLifecycleLock(() -> {
-                    if(generation == mRuntimeGeneration) DiscoveredUSBTuner.this.tunerRemoved();
-                });
-            }
-        };
-    }
-
     @Override
     protected void runtimeStopped(Tuner tuner)
     {
-        mRuntimeGeneration++;
+        super.runtimeStopped(tuner);
         if(tuner.getTunerController() instanceof USBTunerController usb && !usb.isUsbShutdownComplete())
             mRetiredController = usb;
     }
+
+    @Override
+    boolean isStopComplete() { return isUsbStopComplete(); }
 
     boolean isUsbStopComplete()
     {
         return mRetiredController == null || mRetiredController.isUsbShutdownComplete();
     }
-
-    private record RuntimeFailure(long generation, String message) {}
 
     @Override
     public String toString()

@@ -9,8 +9,6 @@ import io.github.dsheirer.sample.Listener;
 import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.TunerEvent;
 import io.github.dsheirer.source.tuner.configuration.TunerConfigurationManager;
-import io.github.dsheirer.source.tuner.sdrplay.rspDuo.DiscoveredRspDuoTuner1;
-import io.github.dsheirer.source.tuner.sdrplay.rspDuo.DiscoveredRspDuoTuner2;
 import io.github.dsheirer.util.ThreadPool;
 import java.util.List;
 import java.util.Objects;
@@ -122,27 +120,8 @@ public final class DiscoveredTunerRegistry implements Listener<TunerEvent>, IDis
     {
         if(current == TunerStatus.REMOVED)
         {
-            // USB reconciliation owns shutdown and retains the absent radio's operator/recovery state.
-            if(tuner instanceof DiscoveredUSBTuner) return;
-            // RSPduo master/slave mode shares one physical device; either removal retires both logical tuners.
-            if(tuner instanceof DiscoveredRspDuoTuner1 master &&
-                master.getDeviceInfo().getDeviceSelectionMode().isMasterMode())
-            {
-                DiscoveredTuner slave = find(master.getSlaveId());
-                if(slave != null)
-                {
-                    remove(slave);
-                }
-            }
-            else if(tuner instanceof DiscoveredRspDuoTuner2 slave &&
-                slave.getDeviceInfo().getDeviceSelectionMode().isSlaveMode())
-            {
-                DiscoveredTuner master = find(slave.getMasterId());
-                if(master != null)
-                {
-                    remove(master);
-                }
-            }
+            // Hardware reconciliation owns shutdown and retains the absent radio's operator/recovery state.
+            if(tuner instanceof DiscoveredHardwareTuner) return;
             remove(tuner);
             return;
         }

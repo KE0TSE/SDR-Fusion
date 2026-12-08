@@ -18,6 +18,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class UsbTunerReconciliationTest
 {
     @Test
+    void airspyAndRtlReplugPreserveIdentityAndDoNotRestartHealthyTuners()
+    {
+        for(TunerClass tunerClass: List.of(TunerClass.AIRSPY, TunerClass.RTL2832))
+        {
+            try(Fixture manager = new Fixture())
+            {
+                Radio returning = new Radio(tunerClass, 1), healthy = new Radio(tunerClass, 2);
+                assertEquals(2, manager.reconcileUsbTuners(List.of(returning, healthy)));
+                assertEquals(1, manager.reconcileUsbTuners(List.of(new Radio(tunerClass, 2))));
+                assertEquals(TunerStatus.REMOVED, returning.getTunerStatus());
+                assertFalse(returning.hasTuner());
+                assertEquals(1, manager.reconcileUsbTuners(List.of(new Radio(tunerClass, 1), new Radio(tunerClass, 2))));
+                assertSame(returning, manager.getDiscoveredTunerRegistry().find(returning.getId()));
+                assertTrue(returning.isAvailable());
+                assertEquals(2, returning.created);
+                assertEquals(1, returning.closed.get());
+                assertEquals(855_000_000, returning.getTuner().getTunerController().getFrequency());
+                assertEquals(1, healthy.created);
+                assertEquals(0, healthy.closed.get());
+            }
+        }
+    }
+
+    @Test
     void incompleteInventoryNeverRemovesOrRestartsKnownRadios()
     {
         try(Fixture manager = new Fixture())
@@ -269,7 +293,8 @@ class UsbTunerReconciliationTest
         final AtomicInteger closed = new AtomicInteger();
         boolean failStart, stopComplete = true;
         Runnable beforeStart = () -> {};
-        Radio(int port) { super(TunerClass.AIRSPY, 1, Integer.toString(port)); }
+        Radio(int port) { this(TunerClass.AIRSPY, port); }
+        Radio(TunerClass tunerClass, int port) { super(tunerClass, 1, Integer.toString(port)); }
         @Override boolean isUsbStopComplete() { return stopComplete; }
         @Override protected Tuner createTuner()
         {
@@ -290,7 +315,7 @@ class UsbTunerReconciliationTest
             {
                 @Override public int getMaximumUSBBitsPerSecond() { return 0; }
                 @Override public String getUniqueID() { return "test"; }
-                @Override public TunerClass getTunerClass() { return TunerClass.AIRSPY; }
+                @Override public TunerClass getTunerClass() { return Radio.this.getTunerClass(); }
                 @Override public String getPreferredName() { return "Test radio"; }
                 @Override public double getSampleSize() { return 16; }
             };

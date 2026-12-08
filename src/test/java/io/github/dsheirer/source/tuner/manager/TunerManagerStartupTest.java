@@ -73,8 +73,10 @@ class TunerManagerStartupTest
             assertDoesNotThrow(manager::start);
             assertEquals(1, manager.mSdrPlayDiscoveryCount);
             assertNotNull(manager.getDiscoveredTunerRegistry().find(recording.getPath()));
-            assertEquals(TunerManager.USB_RESCAN_UNAVAILABLE,
+            assertEquals(0,
                 manager.requestUsbTunerRescan().get(5, TimeUnit.SECONDS));
+            assertEquals(2, manager.mSdrPlayDiscoveryCount,
+                "An unavailable libusb backend must not exclude SDRplay from later rescans");
         }
         finally
         {
@@ -107,9 +109,10 @@ class TunerManagerStartupTest
         }
 
         @Override
-        void discoverSdrPlayTuners()
+        int discoverSdrPlayTuners(boolean explicit)
         {
             mSdrPlayDiscoveryCount++;
+            return 0;
         }
     }
 

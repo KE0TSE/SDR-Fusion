@@ -83,7 +83,7 @@ import io.github.dsheirer.source.tuner.diagnostic.TunerAllocationContext;
 import io.github.dsheirer.source.tuner.diagnostic.TunerAllocationRuntimeChannel;
 import io.github.dsheirer.source.tuner.manager.TunerManager;
 import io.github.dsheirer.source.tuner.manager.DiscoveredTuner;
-import io.github.dsheirer.source.tuner.manager.DiscoveredUSBTuner;
+import io.github.dsheirer.source.tuner.manager.DiscoveredHardwareTuner;
 import io.github.dsheirer.util.ThreadPool;
 import io.github.dsheirer.util.concurrent.ObserverThreadFactory;
 import java.util.ArrayList;
@@ -238,17 +238,17 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
         mTunerManager = tunerManager;
         mUsbChannelRecovery = new UsbChannelRecoverySupport(this, new UsbChannelRecoverySupport.Operations()
         {
-            @Override public DiscoveredUSBTuner usbTuner(String identity)
+            @Override public DiscoveredHardwareTuner usbTuner(String identity)
             {
                 DiscoveredTuner tuner = mTunerManager != null ?
                     mTunerManager.getDiscoveredTunerRegistry().find(identity) : null;
-                return tuner instanceof DiscoveredUSBTuner usb ? usb : null;
+                return tuner instanceof DiscoveredHardwareTuner usb ? usb : null;
             }
             @Override public List<TunerChannelAssignment> assignments(String identity)
             {
                 return getChannelsUsingTuner(identity);
             }
-            @Override public DiscoveredUSBTuner currentUsbTuner(Channel channel)
+            @Override public DiscoveredHardwareTuner currentUsbTuner(Channel channel)
             {
                 ProcessingChain chain = mProcessingChainsMap.get(channel);
                 return chain != null && chain.getSource() instanceof TunerChannelSource source ?
@@ -263,7 +263,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
             {
                 stopInterruptedIfCurrent(assignment);
             }
-            @Override public void startRecovered(Channel channel, DiscoveredUSBTuner tuner) throws ChannelException
+            @Override public void startRecovered(Channel channel, DiscoveredHardwareTuner tuner) throws ChannelException
             {
                 startProcessing(new ChannelStartProcessingRequest(channel), true, tuner, true);
             }
