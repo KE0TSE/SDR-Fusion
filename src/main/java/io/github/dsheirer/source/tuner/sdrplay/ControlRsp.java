@@ -231,7 +231,8 @@ public abstract class ControlRsp<T extends RspDevice> implements IControlRsp
             if(!mStreaming)
             {
                 getDevice().start(mSampleListener, mDeviceEventListener);
-                mStreaming = mDeviceAvailable;
+                mStreaming = true;
+                if(!mDeviceAvailable) mStreaming = false;
             }
         }
         catch(RspException re)
@@ -242,7 +243,7 @@ public abstract class ControlRsp<T extends RspDevice> implements IControlRsp
         {
             if(se.error() == SDRplayError.FAIL)
             {
-                mLog.error("Unable to start RSP streaming; scheduling device recovery.");
+                mLog.error("Unable to start RSP streaming; scheduling device recovery: {}", se.getMessage());
 
                 if(mDeviceEventListener != null)
                 {
