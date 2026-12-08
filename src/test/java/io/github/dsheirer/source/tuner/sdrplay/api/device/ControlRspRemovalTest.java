@@ -63,8 +63,8 @@ class ControlRspRemovalTest
                 assertFalse(harness.control().hasDevice());
                 assertFalse(harness.streaming().getAsBoolean(), "Returning Init cannot revive a removed stream");
                 harness.control().stop();
-                assertEquals(0, harness.nativeCalls().uninitializations);
-                assertEquals(0, harness.nativeCalls().releases);
+                assertEquals(1, harness.nativeCalls().uninitializations);
+                assertEquals(1, harness.nativeCalls().releases);
             }
             finally
             {
@@ -76,7 +76,7 @@ class ControlRspRemovalTest
     }
 
     @Test
-    void removalDuringUninitSkipsReleaseOfTheInvalidatedDevice() throws Exception
+    void removalDuringUninitStillReleasesTheOwnedDevice() throws Exception
     {
         for(Harness harness: controls())
         {
@@ -86,7 +86,7 @@ class ControlRspRemovalTest
             assertFalse(harness.control().hasDevice());
             assertFalse(harness.streaming().getAsBoolean());
             assertEquals(1, harness.nativeCalls().uninitializations);
-            assertEquals(0, harness.nativeCalls().releases);
+            assertEquals(1, harness.nativeCalls().releases);
         }
     }
 
@@ -101,6 +101,38 @@ class ControlRspRemovalTest
             assertFalse(harness.control().hasDevice());
             assertFalse(harness.streaming().getAsBoolean());
             assertEquals(1, harness.nativeCalls().uninitializations);
+            assertEquals(1, harness.nativeCalls().releases);
+        }
+    }
+
+    @Test
+    void failureInvalidatesCommandsImmediatelyButCleanupReleasesOwnershipOffCallback() throws Exception
+    {
+        for(Harness harness: controls())
+        {
+            harness.control().startStream();
+            harness.control().deviceRemoved();
+            assertNull(harness.control().getDevice());
+            assertEquals(0, harness.nativeCalls().uninitializations);
+            assertEquals(0, harness.nativeCalls().releases);
+            harness.control().stop();
+            harness.control().stop();
+            assertEquals(1, harness.nativeCalls().uninitializations);
+            assertEquals(1, harness.nativeCalls().releases);
+        }
+    }
+
+    @Test
+    void anUninitFailureCannotSkipNativeRelease() throws Exception
+    {
+        for(Harness harness: controls())
+        {
+            harness.control().startStream();
+            harness.nativeCalls().uninit = () -> { throw new IllegalStateException("native uninit failed"); };
+            assertThrows(IllegalStateException.class, harness.control()::stop);
+            assertEquals(1, harness.nativeCalls().releases);
+            assertNull(harness.control().getDevice());
+            assertDoesNotThrow(harness.control()::stop);
             assertEquals(1, harness.nativeCalls().releases);
         }
     }

@@ -42,7 +42,10 @@ import org.slf4j.LoggerFactory;
 public abstract class ControlRsp<T extends Device> implements IControlRsp
 {
     private static final Logger mLog = LoggerFactory.getLogger(ControlRsp.class);
-    private volatile T mDevice;
+    private final T mDevice;
+    private volatile boolean mDeviceAvailable = true;
+    // Guarded by the streaming command lock; callbacks never acquire it.
+    private boolean mStopped;
     protected RspSampleRate mSampleRate = RspSampleRate.RATE_8_000;
     protected int mLNA;
     protected int mBasebandGainReduction;
@@ -93,13 +96,25 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
     @Override
     public void stop() throws SDRPlayException
     {
-        if(hasDevice())
+        mStreamingLock.lock();
+        try
         {
-            stopStream();
-            T device = getDevice();
-            if(device != null) device.release();
+            if(mStopped) return;
+            mStopped = true;
+            // Invalidate commands first, but retain native ownership through worker-side cleanup. Removal
+            // callbacks can arrive during Init or Uninit and must never discard the handle or wait here.
             clearDevice();
+            try
+            {
+                if(mDevice != null) mDevice.uninitialize();
+            }
+            finally
+            {
+                mStreaming = false;
+                if(mDevice != null) mDevice.release();
+            }
         }
+        finally { mStreamingLock.unlock(); }
     }
 
     @Override
@@ -180,12 +195,12 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
      */
     public T getDevice()
     {
-        return mDevice;
+        return mDeviceAvailable ? mDevice : null;
     }
 
     /**
-     * RSP device was unplugged from USB bus.  Clear the device and do not attempt any further interaction with the
-     * device via the API.
+     * The SDK reported removal or failure. Stop exposing the device to commands; the lifecycle worker
+     * retains ownership long enough to uninitialize and release it.
      */
     @Override
     public void deviceRemoved()
@@ -196,11 +211,11 @@ public abstract class ControlRsp<T extends Device> implements IControlRsp
     }
 
     /**
-     * Clears/nullifies the device.  This should be invoked after stopping the device to prevent reuse.
+     * Makes the device unavailable to commands without dropping worker-side native ownership.
      */
     public void clearDevice()
     {
-        mDevice = null;
+        mDeviceAvailable = false;
     }
 
     /**

@@ -31,13 +31,13 @@ class ControlRspDuoTest
         });
         ControlRspDuoTuner1Master master = new ControlRspDuoTuner1Master(null, bridge)
         {
-            @Override public boolean hasDevice() { order.add("master-release-gate"); return false; }
+            @Override public void clearDevice() { order.add("master-invalidate"); super.clearDevice(); }
         };
         master.stop();
-        assertEquals(List.of("slave-stop", "master-release-gate"), order);
+        assertEquals(List.of("slave-stop", "master-invalidate"), order);
         master.stop();
-        assertEquals(List.of("slave-stop", "master-release-gate", "master-release-gate"), order,
-            "the stopped slave is retired from the bridge before another stop");
+        assertEquals(List.of("slave-stop", "master-invalidate"), order,
+            "the slave is retired before the master is invalidated, and repeated stop is harmless");
     }
 
     @Test
