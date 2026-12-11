@@ -24,26 +24,52 @@ over the air.
 ## Select recordings
 
 In **Manage > Aliases**, edit an alias, open **Call Handling**, and enable **Save codec frames (.mbe)**.
-This can save codec files without saving playable audio. Existing channel-wide MBE recording still saves all calls.
-Files use the configured Classic recording directory and remain separate from the Managed Recordings catalog.
+This can save codec files without saving playable audio. Channel-wide MBE recording selects calls independently
+of this alias setting.
+
+When a complete codec capture is verified against saved audio, VCE places the `.mbe` file beside that audio file
+with the same basename. Other codec files use the configured Classic recording directory and their usual filenames.
+Codec files remain separate from the Managed Recordings catalog, including those placed beside managed audio.
 
 Codec assembly and file writing run on a background worker. If its bounded queue overflows or capture resets,
-the interrupted sequence is discarded rather than joining frames across missing data. Recording never waits for
-storage on the decoder callback.
+the interrupted sequence is discarded rather than joining frames across missing data. Enabling recording does not
+guarantee a codec file for every received call. Recording never waits for storage on the decoder callback.
+
+## Paired recordings
+
+For example, `call.mp3` and `call.mbe` in the same folder are a verified pair. VCE keeps the audio file's location and
+actual name, including Classic custom folders and collision suffixes, and uses that basename for the codec file. Managed audio
+keeps its existing directory layout. Existing recordings are not renamed.
+
+Pairing requires the exact source call, timeslot, and complete ordered voice frames that produced the saved audio.
+VCE can combine consecutive codec chunks when together they match that audio. It does not pair a different receiver
+leg or guess from timestamps, frequency, radio IDs, or talkgroup IDs. The raw codec JSON and format version remain
+unchanged.
+
+After capture finishes, VCE may wait up to five seconds for the corresponding audio recording before publishing an
+unpaired codec file. Codec-only recording remains available. Missing or incomplete captures, uncertain call references,
+or audio that is unavailable or finishes too late can leave a codec file with its usual standalone name. A standalone
+filename is intentional when VCE cannot prove a complete match.
+
+For P25 calls decoded from encrypted transmissions, the codec file currently keeps its standalone name. Audio pairing
+uses decrypted voice frames, while MBE retains the encrypted frames received over the air, so their frame evidence
+does not match.
+
+Deleting or pruning managed audio leaves its paired `.mbe` file in place. Codec files keep their independent lifetime
+and need their own cleanup. This feature adds no download endpoint, catalog field, or calls-feed field.
 
 ## Completed files and call references
 
-Files are written under a temporary `.tmp` name in the recording directory, then atomically renamed to `.mbe`
-after the file is closed. Folder watchers should process only `.mbe` files. A failed write is cleaned up; if the
-filesystem cannot perform an atomic rename, the recording is not published. A process crash can leave a `.tmp`
-file, which watchers should ignore.
+Codec files are written under a temporary `.tmp` name in their destination directory, then atomically renamed to
+`.mbe` after the file is closed. A paired `.mbe` appears only after its audio file has closed. Folder watchers should
+process only `.mbe` files. A failed write is cleaned up; if the filesystem cannot perform an atomic rename, the
+recording is not published. A process crash can leave a `.tmp` file, which watchers should ignore.
 
-When an exact source-call reference is available for every frame, the filename ends with
+For a standalone codec file, when an exact source-call reference is available for every frame, the filename ends with
 `_call-<UUID>.mbe`. This is the same source-call UUID retained with managed audio recordings, not their numeric
 recording ID. Several recorded pieces can share a source-call reference. Unknown provenance, or a sequence that
-crosses different call references, keeps the previous filename without this suffix. VCE does not guess a match from
-timestamps, frequency or talkgroup IDs. No call reference is added to the JSON; the contents and format version remain
-unchanged. This does not add a download endpoint or change the calls feeds.
+crosses different call references, keeps the previous filename without this suffix. The suffix alone does not establish
+a one-to-one audio match. No call reference is added to the JSON.
 
 ## Format Principles
 
@@ -460,14 +486,16 @@ of the recorded frames.
 
 ## Filename Convention
 
-The filename is informational and is not part of the JSON schema. The current writer uses this general form:
+Filenames are not part of the JSON schema. A verified paired codec file uses the audio file's basename with an `.mbe`
+extension. A standalone codec file uses this general form:
 
 ```text
-yyyyMMdd_HHmmss_<frequency-hz>_<call-number>[_<channel-tag>][_<to>][_<from>][_encrypted].mbe
+yyyyMMdd_HHmmss_<frequency-hz>_<call-number>[_<channel-tag>][_<to>][_<from>][_encrypted][_call-<UUID>].mbe
 ```
 
 DMR keeps independent call state per timeslot. P25 Phase 2 normally adds `TS1` or `TS2` as the channel tag.
-Consumers should use the JSON content, not the filename, as the authoritative source for protocol and call metadata.
+Use a shared basename in the same folder to join a verified audio/codec pair. Use the JSON content as the authoritative
+source for protocol and call metadata; do not infer an audio match from a standalone filename's timestamp or IDs.
 
 ## Consumer Validation Checklist
 

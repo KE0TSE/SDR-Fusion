@@ -64,6 +64,7 @@ import io.github.dsheirer.module.decode.event.IDecodeEvent;
 import io.github.dsheirer.module.decode.p25.P25TrafficChannelManager;
 import io.github.dsheirer.module.log.EventLogManager;
 import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.record.MbeRecordingPairing;
 import io.github.dsheirer.record.RecorderFactory;
 import io.github.dsheirer.remote.P25RemoteBitstreamService;
 import io.github.dsheirer.remote.P25RemoteTrafficOpen;
@@ -181,6 +182,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     private AliasModel mAliasModel;
     private UserPreferences mUserPreferences;
     private volatile P25RemoteBitstreamService mP25RemoteBitstreamService;
+    private volatile MbeRecordingPairing mMbeRecordingPairing;
     private List<Long> mLoggedFrequencies = new ArrayList<>();
     private final SiteMetadataIngressQueue mSiteMetadataIngress;
     private final AtomicInteger mSiteMetadataSubmissions = new AtomicInteger();
@@ -292,6 +294,12 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     public void setP25RemoteBitstreamService(P25RemoteBitstreamService service)
     {
         mP25RemoteBitstreamService = service;
+    }
+
+    /** Installed by the runtime owner before channels start. */
+    public void setMbeRecordingPairing(MbeRecordingPairing pairing)
+    {
+        mMbeRecordingPairing = pairing;
     }
 
     private List<ChannelActivityModel.ActiveChannel> getActiveChannelActivitySnapshot()
@@ -1734,7 +1742,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
 
             //Add recorders
             processingChain.addModules(RecorderFactory.getRecorders(mUserPreferences, channel,
-                mAliasModel.getAliasList(channel.getAliasListName())));
+                mAliasModel.getAliasList(channel.getAliasListName()), mMbeRecordingPairing));
 
             //Set the samples source
             processingChain.setSource(source);

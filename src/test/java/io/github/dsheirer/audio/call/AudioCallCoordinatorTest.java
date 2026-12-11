@@ -2151,6 +2151,46 @@ class AudioCallCoordinatorTest
     }
 
     @Test
+    void linkedDurationChunksKeepCompleteRecordingEvidencePastTheMatchingBudget() throws Exception
+    {
+        AliasList aliasList = aliasList(840);
+        List<CompletedAudioCall> resolved = new CopyOnWriteArrayList<>();
+        AudioCallCoordinator.ResolverConfiguration configuration = new AudioCallCoordinator.ResolverConfiguration(
+            16_384, 512, 25, 150, 8, 8, 2_000_000, 4_000_000);
+        AudioCallCoordinator coordinator = new AudioCallCoordinator(resolved::add, null, null, null, configuration);
+        CallLegId stableLegId = new CallLegId(840, 900, 0);
+
+        try
+        {
+            Leg first = leg(840, 1, stableLegId, aliasList, 0xA, 10, 100, 101, 9800,
+                9_001, 1_000, 61_000, GOOD_QUALITY, true, Set.of());
+            Leg second = leg(840, 2, stableLegId, aliasList, 0xA, 10, 100, 101, 9800,
+                9_001, 61_001, 121_061, GOOD_QUALITY, true, Set.of());
+            List<Long> firstFrames = fingerprintRange(1_000, 3_000);
+            List<Long> secondFrames = fingerprintRange(4_000, 3_003);
+            emitChunk(coordinator, first, firstFrames, true);
+            emitChunk(coordinator, second, secondFrames, false);
+
+            await(() -> resolved.size() == 1);
+            CompletedAudioCall call = resolved.getFirst();
+            CallLegSummary winner = call.callLegSummaries().getFirst();
+            List<Long> expected = new ArrayList<>(firstFrames);
+            expected.addAll(secondFrames);
+            assertEquals(expected, winner.voiceFrameFingerprints().stream()
+                .map(TimestampedVoiceFingerprint::fingerprint).toList());
+            assertEquals(6_003L * 160L, winner.retainedAudioSampleCount());
+            assertEquals(6_003, call.audioBuffers().size());
+            assertFalse(winner.ingressLoss());
+            assertFalse(winner.audioTruncated());
+            assertEquals(0L, coordinator.getQueueStatus().droppedIngress());
+        }
+        finally
+        {
+            coordinator.dispose();
+        }
+    }
+
+    @Test
     void outputPolicyIsUnionedBeforeFanout() throws Exception
     {
         AliasList aliasList = aliasList(81);

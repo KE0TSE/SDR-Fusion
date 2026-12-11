@@ -28,6 +28,7 @@ import io.github.dsheirer.audio.tone.EncodedToneMetadata;
 import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.CallLegSource;
+import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
 import io.github.dsheirer.audio.codec.mbe.AmbeAudioModule;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionContext;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionKeyResolver;
@@ -355,6 +356,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
 
     private void produceAudioFrame(byte[] frame, long timestamp)
     {
+        long rawFingerprint = VoiceFrameFingerprint.compute(frame);
         if(mEncryptionState.isEncrypted())
         {
             if(mVoiceFrameDecryptor == null || !mVoiceFrameDecryptor.isImplemented())
@@ -375,16 +377,16 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
             }
         }
 
-        produceAudio(frame, timestamp);
+        produceAudio(frame, timestamp, rawFingerprint);
     }
 
-    private void produceAudio(byte[] frame, long timestamp)
+    private void produceAudio(byte[] frame, long timestamp, long rawFingerprint)
     {
         try
         {
             IAudioWithMetadata audioWithMetadata = getAudioCodec().getAudioWithMetadata(frame);
             long toneFrameBefore = mToneFrameSequence;
-            addAudio(audioWithMetadata.getAudio(), getVoiceFrameQuality(audioWithMetadata), timestamp);
+            addAudio(audioWithMetadata.getAudio(), getVoiceFrameQuality(audioWithMetadata), timestamp, rawFingerprint);
             if(mToneFrameSequence != toneFrameBefore)
                 mToneObservationRegistration.receiveEncodedFrame(mToneFrameSnapshot,
                     EncodedToneMetadata.tone(audioWithMetadata.getMetadata()));

@@ -57,6 +57,15 @@ public class MBECallSequence
     public void setRecordingReferenceSupplier(java.util.function.Supplier<String> supplier)
     { mRecordingReferenceSupplier = supplier; }
 
+    private java.util.function.BooleanSupplier mRecordingCaptureComplete = () -> true;
+
+    /** Exact producer completion context captured when this sequence was created. */
+    @JsonIgnore
+    public java.util.function.BooleanSupplier getRecordingCaptureComplete() { return mRecordingCaptureComplete; }
+    @JsonIgnore
+    public void setRecordingCaptureComplete(java.util.function.BooleanSupplier complete)
+    { mRecordingCaptureComplete = java.util.Objects.requireNonNull(complete); }
+
     private String mProtocol;
     private String mCodec;
     private String mFromIdentifier;
@@ -304,6 +313,21 @@ public class MBECallSequence
     public void setVoiceFrames(List<VoiceFrame> voiceFrames)
     {
         mVoiceFrames = voiceFrames;
+    }
+
+    /** Copies the serialized call envelope for one selected set of frames, without producer-side identity state. */
+    public MBECallSequence copyWithVoiceFrames(List<VoiceFrame> voiceFrames)
+    {
+        MBECallSequence copy = new MBECallSequence(mProtocol);
+        copy.mCodec = mCodec;
+        copy.mFromIdentifier = mFromIdentifier;
+        copy.mToIdentifier = mToIdentifier;
+        copy.mCallType = mCallType;
+        copy.mSystem = mSystem;
+        copy.mSite = mSite;
+        copy.mEncrypted = mEncrypted;
+        copy.mVoiceFrames = new ArrayList<>(voiceFrames);
+        return copy;
     }
 
     /**

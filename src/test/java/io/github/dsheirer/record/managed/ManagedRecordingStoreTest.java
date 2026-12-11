@@ -1093,6 +1093,28 @@ class ManagedRecordingStoreTest
     }
 
     @Test
+    void retentionRemovesIndexedAudioAndLeavesItsCodecSibling() throws Exception
+    {
+        Path root = Files.createDirectory(temporary.resolve("paired-recordings"));
+        Path audio = root.resolve("paired.mp3");
+        Path codec = root.resolve("paired.mbe");
+        String codecContents = "{\"version\":2,\"frames\":[]}";
+        Files.writeString(codec, codecContents);
+        try(var store = new ManagedRecordingStore(temporary.resolve("paired-retention.sqlite"), root))
+        {
+            save(store, root, metadata(1000, "system-a", "paired.mp3", 101, 4001,
+                ManagedRecordingCatalog.CALL_GROUP, null, List.of(), List.of()));
+
+            assertEquals(1, store.pruneOlderThan(1500L).removed());
+            assertFalse(Files.exists(audio));
+            assertNull(store.find(1L));
+            assertEquals(codecContents, Files.readString(codec));
+            assertEquals(0, store.recount(false).callCount());
+            assertTrue(Files.isRegularFile(codec), "Recount must not claim or remove a loose codec file");
+        }
+    }
+
+    @Test
     void recountAndRetentionDropRowsWhoseAudioPathBecameADirectory() throws Exception
     {
         Path root = temporary.resolve("managed");

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mpatric.mp3agic.ID3v24Tag;
 import io.github.dsheirer.alias.Alias;
 import io.github.dsheirer.alias.AliasList;
@@ -34,8 +35,15 @@ import io.github.dsheirer.audio.call.AudioCallSnapshot;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.CallLegId;
 import io.github.dsheirer.audio.call.CallLegSource;
+import io.github.dsheirer.audio.call.CallLegSummary;
+import io.github.dsheirer.audio.call.LogicalCallId;
+import io.github.dsheirer.audio.call.SourceCallReference;
+import io.github.dsheirer.audio.call.TimestampedVoiceFingerprint;
 import io.github.dsheirer.audio.call.VoiceCallQuality;
+import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
 import io.github.dsheirer.audio.call.CompletedAudioCall;
+import io.github.dsheirer.audio.codec.mbe.MBECallSequence;
+import io.github.dsheirer.audio.codec.mbe.MbeRecordingFiles;
 import io.github.dsheirer.identifier.MutableIdentifierCollection;
 import io.github.dsheirer.identifier.Role;
 import io.github.dsheirer.identifier.configuration.ChannelNameConfigurationIdentifier;
@@ -48,6 +56,7 @@ import io.github.dsheirer.module.decode.p25.P25SiteIdentity;
 import io.github.dsheirer.module.decode.p25.identifier.APCO25System;
 import io.github.dsheirer.module.decode.p25.identifier.APCO25Wacn;
 import io.github.dsheirer.module.decode.p25.identifier.radio.APCO25FullyQualifiedRadioIdentifier;
+import io.github.dsheirer.module.decode.p25.identifier.radio.APCO25RadioIdentifier;
 import io.github.dsheirer.module.decode.p25.identifier.talkgroup.APCO25Talkgroup;
 import io.github.dsheirer.module.decode.traffic.TrunkedIdentityDomain;
 import io.github.dsheirer.preference.UserPreferences;
@@ -65,6 +74,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -190,6 +200,104 @@ class AudioRecordingManagerTest
             directory.setDirectoryRecording(originalDirectory);
             record.setAudioRecordFormat(originalFormat);
             record.setClassicNaming(originalNaming.custom(), originalNaming.template());
+        }
+    }
+
+    @Test
+    void verifiedCodecPairUsesTheFinalCustomAudioPath() throws Exception
+    {
+        assertCustomRecordingCodecPair(false);
+    }
+
+    @Test
+    void orphanCodecSiblingIsPreservedAndForcesACustomAudioCollisionSuffix() throws Exception
+    {
+        assertCustomRecordingCodecPair(true);
+    }
+
+    private void assertCustomRecordingCodecPair(boolean orphanCodec) throws Exception
+    {
+        var preferences = new UserPreferences();
+        var record = preferences.getRecordPreference();
+        var directory = preferences.getDirectoryPreference();
+        var originalNaming = record.getClassicNaming();
+        RecordFormat originalFormat = record.getAudioRecordFormat();
+        Path originalDirectory = directory.getDirectoryRecording();
+        var scheduler = new ManualRecordingScheduler();
+        List<Path> saved = new ArrayList<>();
+        var codecWritten = new CountDownLatch(1);
+        var pairing = new MbeRecordingPairing((sequence, path) -> {
+            MbeRecordingFiles.write(sequence, path);
+            codecWritten.countDown();
+        }, System::nanoTime, 16, 1_000, TimeUnit.SECONDS.toNanos(5));
+        var manager = new AudioRecordingManager(preferences, ignored -> {}, scheduler, (call, path, format, prefs) -> {
+            try(var stream = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
+            {
+                stream.write(new byte[]{1, 2, 3});
+                assertFalse(Files.exists(MbeRecordingFiles.companionPath(path)),
+                    "A codec companion must not be published while its audio writer is still open");
+            }
+            saved.add(path);
+        }, null, null, call -> null);
+        manager.setMbeRecordingPairing(pairing);
+        Path folder = mTemporaryFolder.toRealPath().resolve("Codec pairs");
+        Path originalCodec = folder.resolve("4534.mbe");
+        Path fallback = mTemporaryFolder.resolve("ordinary-codec.mbe");
+        String token = "custom-codec-" + orphanCodec;
+        MBECallSequence frames = pairedCodecFrames(token);
+        pairing.start();
+        pairing.activate();
+        try
+        {
+            directory.setDirectoryRecording(mTemporaryFolder);
+            record.setAudioRecordFormat(RecordFormat.MP3);
+            record.setClassicNaming(true, ClassicRecordingPathTemplate.compile("Codec pairs/{radioId}"));
+            if(orphanCodec)
+            {
+                Files.createDirectory(folder);
+                Files.writeString(originalCodec, "retained codec");
+            }
+            assertTrue(pairing.capture(frames, fallback, 0, () -> false));
+            manager.start();
+            manager.receive(pairedAudioCall(token, frames));
+            if(!orphanCodec) assertFalse(Files.exists(folder), "Call ingress must not create custom folders");
+
+            manager.stop();
+
+            assertTrue(codecWritten.await(3, TimeUnit.SECONDS));
+            assertTrue(pairing.stopAndAwait(3, TimeUnit.SECONDS));
+            assertEquals(1, saved.size(), "The audio writer is called only for an available basename");
+            Path audio = saved.getFirst();
+            assertEquals(folder, audio.getParent());
+            if(orphanCodec)
+            {
+                assertTrue(audio.getFileName().toString().matches("4534_[0-9]+\\.mp3"));
+                assertFalse(Files.exists(folder.resolve("4534.mp3")));
+                assertEquals("retained codec", Files.readString(originalCodec));
+            }
+            else
+            {
+                assertEquals(folder.resolve("4534.mp3"), audio);
+            }
+            assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(audio));
+            Path companion = MbeRecordingFiles.companionPath(audio);
+            var json = new ObjectMapper().readTree(companion.toFile());
+            assertEquals(frames.getVoiceFrames().size(), json.path("frames").size());
+            for(int index = 0; index < frames.getVoiceFrames().size(); index++)
+            {
+                assertEquals(frames.getVoiceFrames().get(index).getFrame(),
+                    json.path("frames").get(index).path("hex").asText());
+            }
+            assertFalse(Files.exists(fallback), "Verified frames must use the actual audio basename");
+        }
+        finally
+        {
+            manager.stop();
+            scheduler.shutdownNow();
+            directory.setDirectoryRecording(originalDirectory);
+            record.setAudioRecordFormat(originalFormat);
+            record.setClassicNaming(originalNaming.custom(), originalNaming.template());
+            assertTrue(pairing.stopAndAwait(3, TimeUnit.SECONDS));
         }
     }
 
@@ -1113,6 +1221,40 @@ class AudioRecordingManagerTest
     private static CompletedAudioCall completedCall()
     {
         return completedCall(1, List.of(new float[800]));
+    }
+
+    private static MBECallSequence pairedCodecFrames(String token)
+    {
+        var sequence = new MBECallSequence("APCO25-PHASE1");
+        sequence.setRecordingReferenceSupplier(() -> SourceCallReference.fromToken(token));
+        for(int index = 0; index < 5; index++)
+        {
+            byte[] frame = new byte[18];
+            frame[17] = (byte)(index + 1);
+            sequence.addVoiceFrame(1_000 + index * 20L, HexFormat.of().formatHex(frame));
+        }
+        return sequence;
+    }
+
+    private static CompletedAudioCall pairedAudioCall(String token, MBECallSequence frames)
+    {
+        AudioCallId id = new AudioCallId(1, 1, 0);
+        CallLegId leg = CallLegId.from(id);
+        var identifiers = new MutableIdentifierCollection();
+        identifiers.update(APCO25Talkgroup.create(234));
+        identifiers.update(APCO25RadioIdentifier.createFrom(4534));
+        var snapshot = new AudioCallSnapshot(id, null, AliasList.empty("codec pairing"), identifiers, Set.of(),
+            1_000, 2_000, 1, 1, 1_000, 2_000, false, true, CallEncryptionState.CLEAR, true, null,
+            VoiceCallQuality.EMPTY, leg, CallLegSource.UNKNOWN, null, null, token);
+        List<TimestampedVoiceFingerprint> fingerprints = frames.getVoiceFrames().stream()
+            .map(frame -> new TimestampedVoiceFingerprint(VoiceFrameFingerprint.compute(frame.getFrameBytes()),
+                frame.getTimestamp())).toList();
+        long samples = frames.getVoiceFrames().size() * 160L;
+        var summary = new CallLegSummary(leg, CallLegSource.UNKNOWN, 1_000, 2_000, VoiceCallQuality.EMPTY,
+            samples, false, false, true, null, (io.github.dsheirer.identifier.Identifier<?>)null, null,
+            fingerprints).withActivityCallToken(token);
+        return new CompletedAudioCall(new LogicalCallId(1, 1), snapshot, List.of(new float[(int)samples]), null,
+            List.of(summary), snapshot, null);
     }
 
     private static CompletedAudioCall completedCall(long sequence, List<float[]> audioBuffers)

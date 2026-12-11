@@ -25,6 +25,214 @@ class AsyncMbeRecorderTest
 {
     @TempDir Path directory;
 
+    @Test void pairingActivationPrecedesEnabledCaptureAndFollowsAliasChanges() throws Exception
+    {
+        var activations = new AtomicInteger();
+        var recorder = new ReferenceRecorder()
+        { @Override void activateMbeRecordingPairing() { activations.incrementAndGet(); } };
+        var async = new AsyncMbeRecorder(recorder, null, true);
+        async.start();
+        try
+        {
+            assertEquals(1, activations.get(), "audio may complete before the first codec sequence flushes");
+            async.start();
+            assertEquals(1, activations.get(), "an already-active session must not reacquire startup state");
+            async.getMessageListener().receive(new Message(1));
+            assertEquals(2, activations.get());
+        }
+        finally { async.stop(); }
+        async.completion().get(3, TimeUnit.SECONDS);
+
+        var aliases = new AliasList(new AliasListDefinition("Test", AliasListFamily.P25));
+        var alias = new Alias("Dispatch");
+        alias.setMatchIdentifier(new Talkgroup(Protocol.APCO25, 123));
+        aliases.addAlias(alias);
+        activations.set(0);
+        var selected = new AsyncMbeRecorder(recorder, aliases, false);
+        selected.start();
+        try
+        {
+            assertEquals(0, activations.get());
+            aliases.removeAlias(alias); alias.setRecordMbe(true); aliases.addAlias(alias);
+            selected.getMessageListener().receive(new Message(1));
+            assertEquals(1, activations.get(), "enabling codec recording must activate pairing before enqueue");
+        }
+        finally { selected.stop(); }
+        selected.completion().get(3, TimeUnit.SECONDS);
+    }
+
+    @Test void completionContextFreezesAtIngressAndSurvivesLaterBindingsAndSessionBoundaries() throws Exception
+    {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var sequences = new java.util.concurrent.atomic.AtomicReferenceArray<MBECallSequence>(4);
+        CountDownLatch[] created = {new CountDownLatch(1), new CountDownLatch(1),
+            new CountDownLatch(1), new CountDownLatch(1)};
+        var recorder = new MBECallSequenceRecorder(preferences(), 851000000, "Test", "Test")
+        {
+            @Override public void stop() { }
+            @Override public void receive(IMessage message)
+            {
+                int index = (int)message.getTimestamp() - 1;
+                if(index == 0)
+                {
+                    entered.countDown();
+                    try { assertTrue(release.await(3, TimeUnit.SECONDS)); }
+                    catch(InterruptedException exception) { throw new AssertionError(exception); }
+                }
+                MBECallSequence sequence = newCallSequence("APCO25-PHASE1", 0);
+                for(int frame = 0; frame < 5; frame++) sequence.addVoiceFrame(frame * 20, "00".repeat(18));
+                sequences.set(index, sequence);
+                created[index].countDown();
+            }
+        };
+        var first = new io.github.dsheirer.audio.call.CallAttribution("first");
+        var second = new io.github.dsheirer.audio.call.CallAttribution("second");
+        var third = new io.github.dsheirer.audio.call.CallAttribution("third");
+        var fourth = new io.github.dsheirer.audio.call.CallAttribution("fourth");
+        var async = new AsyncMbeRecorder(recorder, null, true);
+        async.start();
+        try
+        {
+            async.activityCallBound(new io.github.dsheirer.audio.call.AudioActivityCallEvent("first", 0, first));
+            async.getMessageListener().receive(new Message(1));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            async.activityCallBound(new io.github.dsheirer.audio.call.AudioActivityCallEvent("second", 0, second));
+            async.getMessageListener().receive(new Message(2));
+            release.countDown();
+            assertTrue(created[0].await(2, TimeUnit.SECONDS));
+            assertTrue(created[1].await(2, TimeUnit.SECONDS));
+            assertEquals(io.github.dsheirer.audio.call.SourceCallReference.fromToken("first"),
+                sequences.get(0).getRecordingCallReference());
+            assertFalse(sequences.get(0).getRecordingCaptureComplete().getAsBoolean());
+            assertFalse(sequences.get(1).getRecordingCaptureComplete().getAsBoolean());
+            second.complete();
+            assertFalse(sequences.get(0).getRecordingCaptureComplete().getAsBoolean(),
+                "a later binding's completion must not release the earlier capture");
+            assertTrue(sequences.get(1).getRecordingCaptureComplete().getAsBoolean());
+            first.complete();
+            assertTrue(sequences.get(0).getRecordingCaptureComplete().getAsBoolean());
+
+            async.activityCallBound(new io.github.dsheirer.audio.call.AudioActivityCallEvent("third", 0, third));
+            async.getMessageListener().receive(new Message(3));
+            assertTrue(created[2].await(2, TimeUnit.SECONDS));
+            assertFalse(sequences.get(2).getRecordingCaptureComplete().getAsBoolean());
+            async.reset();
+            assertTrue(sequences.get(2).getRecordingCaptureComplete().getAsBoolean());
+
+            async.activityCallBound(new io.github.dsheirer.audio.call.AudioActivityCallEvent("fourth", 0, fourth));
+            async.getMessageListener().receive(new Message(4));
+            assertTrue(created[3].await(2, TimeUnit.SECONDS));
+            assertFalse(sequences.get(3).getRecordingCaptureComplete().getAsBoolean());
+            async.stop();
+            assertTrue(sequences.get(3).getRecordingCaptureComplete().getAsBoolean());
+            var json = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(sequences.get(0));
+            assertFalse(json.has("recordingCaptureComplete"));
+            assertFalse(json.has("recordingCallReference"));
+        }
+        finally { release.countDown(); async.stop(); }
+        async.completion().get(3, TimeUnit.SECONDS);
+    }
+
+    @Test void producerLeaseRemainsOwnedUntilBlockedFileWorkFinishes() throws Exception
+    {
+        var registered = new AtomicInteger();
+        var closed = new AtomicInteger();
+        var recorder = new BlockingRecorder()
+        {
+            @Override AutoCloseable registerMbeRecordingProducer()
+            {
+                registered.incrementAndGet();
+                return closed::incrementAndGet;
+            }
+        };
+        var async = new AsyncMbeRecorder(recorder, null, true);
+        async.start();
+        try
+        {
+            async.start();
+            assertEquals(1, registered.get());
+            async.getMessageListener().receive(new Message(1));
+            assertTrue(recorder.entered.await(2, TimeUnit.SECONDS));
+            async.stop();
+            assertEquals(0, closed.get(), "stop must not release ownership while its writer is still running");
+        }
+        finally { recorder.release.countDown(); async.stop(); }
+        async.completion().get(3, TimeUnit.SECONDS);
+        assertEquals(1, closed.get());
+    }
+
+    @Test void rejectedProducerCannotStartUnownedCodecFileWork() throws Exception
+    {
+        var received = new AtomicInteger();
+        var recorder = new ReferenceRecorder()
+        {
+            @Override AutoCloseable registerMbeRecordingProducer() { return null; }
+            @Override public void receive(IMessage message) { received.incrementAndGet(); }
+        };
+        var async = new AsyncMbeRecorder(recorder, null, true);
+        async.start();
+        async.getMessageListener().receive(new Message(1));
+        async.stop();
+        async.completion().get(1, TimeUnit.SECONDS);
+        assertEquals(0, received.get());
+    }
+
+    @Test void startupFailureReleasesItsProducerLease()
+    {
+        var closed = new AtomicInteger();
+        var recorder = new ReferenceRecorder()
+        {
+            @Override AutoCloseable registerMbeRecordingProducer() { return closed::incrementAndGet; }
+            @Override void activateMbeRecordingPairing() { throw new IllegalStateException("Injected start failure"); }
+        };
+        var async = new AsyncMbeRecorder(recorder, null, true);
+        assertThrows(IllegalStateException.class, async::start);
+        assertEquals(1, closed.get());
+        assertTrue(async.completion().isDone());
+    }
+
+    @Test void selectedFrameCopyPreservesOnlyTheSerializedEnvelope() throws Exception
+    {
+        var sequence = new MBECallSequence("NXDN");
+        sequence.setCodec("HALF_RATE"); sequence.setCallType("GROUP CONFERENCE");
+        sequence.setFromIdentifier("101"); sequence.setToIdentifier("123");
+        sequence.setSystem("System"); sequence.setSite("Site"); sequence.setEncrypted(true);
+        sequence.setRecordingIdentifiers(new io.github.dsheirer.identifier.MutableIdentifierCollection());
+        sequence.setRecordingReferenceSupplier(() -> io.github.dsheirer.audio.call.SourceCallReference.fromToken("call"));
+        sequence.setRecordingCaptureComplete(() -> false);
+        for(int frame = 0; frame < 6; frame++)
+            sequence.addEncryptedVoiceFrame(frame * 20, "00".repeat(9), 1, 2, "00112233");
+        var selected = new java.util.ArrayList<>(sequence.getVoiceFrames().subList(0, 5));
+        var copy = sequence.copyWithVoiceFrames(selected);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var expected = (com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(sequence);
+        expected.set("frames", mapper.valueToTree(selected));
+        assertEquals(expected, mapper.valueToTree(copy));
+        assertNull(copy.getRecordingIdentifiers());
+        assertNull(copy.getRecordingCallReference());
+        assertTrue(copy.getRecordingCaptureComplete().getAsBoolean());
+        selected.clear();
+        assertEquals(5, copy.getVoiceFrames().size());
+    }
+
+    @Test void atomicWriterPreservesExistingFilesAndDanglingSymlinks() throws Exception
+    {
+        var sequence = new MBECallSequence("APCO25-PHASE1");
+        for(int frame = 0; frame < 5; frame++) sequence.addVoiceFrame(frame * 20, "00".repeat(18));
+        Path existing = directory.resolve("existing.mbe");
+        Files.writeString(existing, "retained");
+        assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> MbeRecordingFiles.write(sequence, existing));
+        assertEquals("retained", Files.readString(existing));
+        Path dangling = directory.resolve("dangling.mbe");
+        Files.createSymbolicLink(dangling, directory.resolve("absent"));
+        assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> MbeRecordingFiles.write(sequence, dangling));
+        assertTrue(Files.isSymbolicLink(dangling));
+        assertEquals(directory.resolve("name.with.dots.mbe"),
+            MbeRecordingFiles.companionPath(directory.resolve("name.with.dots.mp3")));
+        try(var paths = Files.list(directory)) { assertEquals(2, paths.count()); }
+    }
+
     @Test void blockedDiskAndSaturatedQueueNeverRunAssemblyOrWritingOnProducer() throws Exception
     {
         var recorder = new BlockingRecorder();

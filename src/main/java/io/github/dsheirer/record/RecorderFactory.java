@@ -72,6 +72,12 @@ public class RecorderFactory
     public static List<Module> getRecorders(UserPreferences userPreferences, Channel channel,
                                            io.github.dsheirer.alias.AliasList aliases)
     {
+        return getRecorders(userPreferences, channel, aliases, null);
+    }
+
+    public static List<Module> getRecorders(UserPreferences userPreferences, Channel channel,
+                                           io.github.dsheirer.alias.AliasList aliases, MbeRecordingPairing pairing)
+    {
         // Remote sources provide packed dibits for bitstream recording. They do not provide I/Q samples or
         // tuner-backed MBE call-sequence input; alias-driven audio-call recording is handled separately.
         boolean remote = channel.getSourceConfiguration() instanceof SourceConfigRemote;
@@ -138,7 +144,11 @@ public class RecorderFactory
                     case NXDN -> new NXDNCallSequenceRecorder(userPreferences, frequency, channel.getSystem(), channel.getSite());
                     default -> null;
                 };
-            if(recorder != null) recorderModules.add(new io.github.dsheirer.audio.codec.mbe.AsyncMbeRecorder(recorder, aliases, allMbe));
+            if(recorder != null)
+            {
+                recorder.setMbeRecordingPairing(pairing);
+                recorderModules.add(new io.github.dsheirer.audio.codec.mbe.AsyncMbeRecorder(recorder, aliases, allMbe));
+            }
         }
         return recorderModules;
     }

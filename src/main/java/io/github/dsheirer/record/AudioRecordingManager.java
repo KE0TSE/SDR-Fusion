@@ -20,6 +20,7 @@
 package io.github.dsheirer.record;
 
 import io.github.dsheirer.audio.call.CompletedAudioCall;
+import io.github.dsheirer.audio.codec.mbe.MbeRecordingFiles;
 import io.github.dsheirer.audio.tone.CompletedToneSequence;
 import io.github.dsheirer.audio.tone.P25PagingToneService;
 import io.github.dsheirer.identifier.Form;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -81,7 +83,34 @@ public class AudioRecordingManager
     private final ManagedRecordingSink mManagedRecordingSink;
     private final Path mManagedRecordingRoot;
     private final Function<CompletedAudioCall, CompletedToneSequence> mToneLookup;
+    private volatile MbeRecordingPairing mMbeRecordingPairing;
     private int mUnknownAudioRecordingIndex = 1;
+
+    /** Set by the runtime owner before channels start; the pairing worker outlives this manager's drain. */
+    public void setMbeRecordingPairing(MbeRecordingPairing pairing)
+    {
+        mMbeRecordingPairing = pairing;
+    }
+
+    private boolean codecNameUnavailable(Path audio)
+    {
+        MbeRecordingPairing pairing = mMbeRecordingPairing;
+        return pairing != null && (pairing.isReserved(audio) ||
+            Files.exists(MbeRecordingFiles.companionPath(audio), LinkOption.NOFOLLOW_LINKS));
+    }
+
+    private void pairCodecRecording(CompletedAudioCall call, Path path)
+    {
+        MbeRecordingPairing pairing = mMbeRecordingPairing;
+        if(pairing != null)
+        {
+            try { pairing.audioRecorded(call, path); }
+            catch(RuntimeException exception)
+            {
+                mLog.warn("Codec pairing could not observe the completed audio recording", exception);
+            }
+        }
+    }
 
     /**
      * Constructs an instance
@@ -259,7 +288,7 @@ public class AudioRecordingManager
                         {
                             path = BasicRecordingContract.nextPath(classicRoot,
                                 completedAudioCall.snapshot().identifierCollection(), recordFormat, writerTimestamp,
-                                unknownIndex);
+                                unknownIndex, this::codecNameUnavailable);
                         }
                     }
 
@@ -270,6 +299,8 @@ public class AudioRecordingManager
                     {
                         try
                         {
+                            // An old codec companion can outlive its MP3. Never give new audio that old pair's name.
+                            if(codecNameUnavailable(path)) throw new FileAlreadyExistsException(path.toString());
                             mRecordingWriter.write(completedAudioCall, path, recordFormat, mUserPreferences);
                             break;
                         }
@@ -287,7 +318,7 @@ public class AudioRecordingManager
                             {
                                 path = BasicRecordingContract.nextPath(classicRoot,
                                     completedAudioCall.snapshot().identifierCollection(), recordFormat, writerTimestamp,
-                                    unknownIndex);
+                                    unknownIndex, this::codecNameUnavailable);
                             }
                         }
                     }
@@ -304,6 +335,8 @@ public class AudioRecordingManager
                     }
                     else if(managed)
                     {
+                        // Reserve the counterpart name before the catalog can make this MP3 available to retention.
+                        pairCodecRecording(completedAudioCall, path);
                         // Keep only the small call snapshot for the observer. The catalog invokes it after the
                         // SQLite insert commits, and never retains the source audio buffers in its queue.
                         CompletedAudioCall observedCall = mRecordedCallConsumer != null ?
@@ -324,6 +357,7 @@ public class AudioRecordingManager
                     }
                     else
                     {
+                        pairCodecRecording(completedAudioCall, path);
                         notifyRecorded(completedAudioCall);
                     }
                 }

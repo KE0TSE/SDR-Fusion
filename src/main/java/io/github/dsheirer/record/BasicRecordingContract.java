@@ -155,10 +155,17 @@ public final class BasicRecordingContract
     static Path nextPath(Path directory, IdentifierCollection identifiers, RecordFormat format,
                          long writerTimestamp, int unknownIndex) throws IOException
     {
+        return nextPath(directory, identifiers, format, writerTimestamp, unknownIndex, path -> false);
+    }
+
+    static Path nextPath(Path directory, IdentifierCollection identifiers, RecordFormat format,
+                         long writerTimestamp, int unknownIndex, java.util.function.Predicate<Path> reserved)
+        throws IOException
+    {
         for(int version = 1; version > 0; version++)
         {
             Path path = directory.resolve(filename(identifiers, format, writerTimestamp, unknownIndex, version));
-            if(!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return path;
+            if(!Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !reserved.test(path)) return path;
         }
         throw new IOException("No unused Basic recording filename is available");
     }

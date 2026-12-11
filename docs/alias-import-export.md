@@ -31,10 +31,12 @@ Automatic transcription must also be enabled in recording settings. Turning it o
 recordings and marks new recordings as not selected for transcription. Existing saved recordings keep their captured
 choice. Transcription follows the destination alias; a source-radio alias does not override a talkgroup's choice.
 
-Codec recording works independently of audio recording. Files go to the configured Classic recording directory,
-using the existing `.mbe` format for P25 Phase 1, P25 Phase 2, DMR and NXDN. A channel-wide MBE recording option
-continues to include all calls on that channel. Codec files are separate from Managed Recordings and do not inherit
-its audio retention rules.
+Codec recording works independently of audio recording, using the existing `.mbe` format for P25 Phase 1,
+P25 Phase 2, DMR and NXDN. A verified complete match to saved audio places the codec file beside that audio
+with the same basename. Other codec files keep their usual names in the configured Classic recording directory.
+See the [MBE recording guide](mbe-call-sequence-recording-format.md#paired-recordings) for pairing and cleanup behavior.
+Channel-wide MBE recording selects calls independently of alias settings. Codec files keep their own lifetime;
+managed-audio cleanup leaves them in place.
 
 ## Export aliases for backup or transfer
 

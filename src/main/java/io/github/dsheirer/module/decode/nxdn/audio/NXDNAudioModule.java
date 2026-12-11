@@ -28,6 +28,7 @@ import io.github.dsheirer.audio.tone.EncodedToneMetadata;
 import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.CallLegSource;
+import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
 import io.github.dsheirer.audio.codec.mbe.AmbeAudioModule;
 import io.github.dsheirer.audio.codec.mbe.VoiceFrame;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionContext;
@@ -355,6 +356,7 @@ public class NXDNAudioModule extends AmbeAudioModule
 
             for(byte[] frame : audio.getAudioFrames())
             {
+                long rawFingerprint = VoiceFrameFingerprint.compute(frame);
                 VoiceFrame marker = mEncryptionContextTracker.createVoiceFrame(timestamp,
                     BinaryMessage.from(frame).toHexString());
 
@@ -372,7 +374,7 @@ public class NXDNAudioModule extends AmbeAudioModule
                             getAudioCodec().getAudioWithMetadata(decodedFrame);
                         float[] generatedAudio = audioWithMetadata.getAudio();
                         long toneFrameBefore = mToneFrameSequence;
-                        addAudio(generatedAudio, getVoiceFrameQuality(audioWithMetadata), timestamp);
+                        addAudio(generatedAudio, getVoiceFrameQuality(audioWithMetadata), timestamp, rawFingerprint);
                         if(mToneFrameSequence != toneFrameBefore)
                             mToneObservationRegistration.receiveEncodedFrame(mToneFrameSnapshot,
                                 EncodedToneMetadata.tone(audioWithMetadata.getMetadata()));

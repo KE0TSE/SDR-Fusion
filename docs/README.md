@@ -42,7 +42,7 @@ for advanced troubleshooting or development.
 | [Activity and identity storage](dmr-nxdn-site-tracking-storage.md) | How channels, radio systems, sites, calls, and observed relationships are kept distinct. |
 | [Alias discovery and defaults](alias-discovery-storage.md) | Observed talkgroups, Alias List defaults, and new-alias behavior. |
 | [ISSI foreign-system bands](issi-foreign-system-band-storage.md) | Frequency-band information advertised for another P25 system. |
-| [MBE recording format](mbe-call-sequence-recording-format.md) | The diagnostic voice-frame file format and conversion limits. |
+| [MBE recording format](mbe-call-sequence-recording-format.md) | Encoded voice files, verified audio pairs, and conversion limits. |
 | [Activity database guidelines](sqlite-activity-database-guidelines.md) | Storage bounds, indexed queries, retention, and writer requirements. |
 
 The [upgrade guide](database-migration.md) also includes the technical migration contract beneath the operator

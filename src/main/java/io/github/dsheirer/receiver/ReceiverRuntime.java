@@ -28,6 +28,7 @@ import io.github.dsheirer.portable.PortableDataRootLock;
 import io.github.dsheirer.preference.UserPreferences;
 import io.github.dsheirer.preference.portable.SqlitePreferencesFactory;
 import io.github.dsheirer.record.AudioRecordingManager;
+import io.github.dsheirer.record.MbeRecordingPairing;
 import io.github.dsheirer.record.managed.ManagedRecordingCatalog;
 import io.github.dsheirer.record.managed.ManagedRecordingTranscriptionService;
 import io.github.dsheirer.remote.RemoteConnectivityService;
@@ -88,6 +89,7 @@ public final class ReceiverRuntime implements AutoCloseable
     private ScheduledExecutorService mRecordingMaintenance;
     private ScheduledFuture<?> mRecordingRetention;
     private AudioRecordingManager mRecording;
+    private MbeRecordingPairing mMbeRecordingPairing;
     private AudioStreamingManager mStreaming;
     private DecodeEventViewService mDecodeEvents;
     private RemoteConnectivityService mRemote;
@@ -247,15 +249,19 @@ public final class ReceiverRuntime implements AutoCloseable
             LOGGER.error("Managed recordings catalog is unavailable", exception);
             LOGGER.warn("Managed recordings are unavailable for this run; the saved recording mode is unchanged");
         }
+        mMbeRecordingPairing = new MbeRecordingPairing();
+        mMbeRecordingPairing.start();
         mRecording = mRecordingCatalog != null ?
             new AudioRecordingManager(mPreferences, mActivity::receiveRecordedCall, mRecordingCatalog) :
             new AudioRecordingManager(mPreferences, mActivity::receiveRecordedCall);
+        mRecording.setMbeRecordingPairing(mMbeRecordingPairing);
         if(mRecordingCatalog != null)
             mTranscription = new ManagedRecordingTranscriptionService(mRecordingCatalog,
                 mPreferences.getRecordPreference(), () -> mRecording.getQueueStatus().queuedSourceBytes() > 0);
         mStreaming = new AudioStreamingManager(mConfiguration.getBroadcastModel(), BroadcastFormat.MP3,
             mPreferences, mActivity::receiveStreamedCall);
         ChannelProcessingManager processing = mConfiguration.getChannelProcessingManager();
+        processing.setMbeRecordingPairing(mMbeRecordingPairing);
         mDecodeEvents = new DecodeEventViewService(processing, aliases);
         processing.addBoundDecodeEventListener(mDecodeEvents.getBoundDecodeEventListener());
 
@@ -416,6 +422,9 @@ public final class ReceiverRuntime implements AutoCloseable
         }
         if(mTranscription != null) safe &= shutdownStep("recording transcription", mTranscription::close);
         if(mRecording != null) safe &= shutdownStep("audio recording", mRecording::stop);
+        if(mMbeRecordingPairing != null)
+            safe &= shutdownCheck("codec recording", () ->
+                mMbeRecordingPairing.stopAndAwait(CALL_COORDINATOR_STOP_MILLISECONDS, TimeUnit.MILLISECONDS));
         if(mRecordingCatalog != null)
         {
             safe &= shutdownStep("managed recordings catalog", mRecordingCatalog::close);

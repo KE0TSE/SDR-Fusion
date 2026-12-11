@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +37,8 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
         new MutableIdentifierCollection(0), new MutableIdentifierCollection(1), new MutableIdentifierCollection(2)};
     private final AtomicReferenceArray<AudioActivityCallEvent> mCallBindings = new AtomicReferenceArray<>(3);
     private final String[] mWorkerCallReferences = new String[3];
+    private static final BooleanSupplier COMPLETE = () -> true;
+    private final BooleanSupplier[] mWorkerCaptureComplete = {COMPLETE, COMPLETE, COMPLETE};
     private boolean mDiscard;
 
     @Subscribe @AllowConcurrentEvents
@@ -58,6 +61,7 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
         mCapacity = capacity;
         recorder.setIdentifierContext(slot -> mIdentifiers[slot >= 0 && slot < mIdentifiers.length ? slot : 0].copyOf());
         recorder.setCallReferenceContext(slot -> mWorkerCallReferences[slot]);
+        recorder.setCallCompletionContext(slot -> mWorkerCaptureComplete[slot]);
         recorder.setRecordingPolicy((sequence, timeslot) -> !mDiscard && (mRecordAll ||
             MbeAliasRecordingPolicy.matches(mAliases, sequence,
                 mIdentifiers[timeslot >= 0 && timeslot < mIdentifiers.length ? timeslot : 0])));
@@ -77,15 +81,30 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
     @Override public synchronized void start()
     {
         if(mSession != null && mSession.accepting) return;
-        Session session = new Session(mCapacity);
+        Session oldSession = mSession;
         CompletableFuture<Void> previous = mCompletion;
-        mCompletion = session.completion;
-        mSession = session;
-        Thread worker = new Thread(() -> work(session, previous), "mbe-recording");
-        session.worker = worker;
-        worker.setDaemon(true);
-        worker.setPriority(Thread.MIN_PRIORITY);
-        worker.start();
+        AutoCloseable producer = mRecorder.registerMbeRecordingProducer();
+        if(producer == null) return; // A closing service cannot own another file-writing worker.
+        try
+        {
+            if(mRecordAll || mAliases != null && mAliases.isMbeRecordingEnabled())
+                mRecorder.activateMbeRecordingPairing();
+            Session session = new Session(mCapacity, producer);
+            mCompletion = session.completion;
+            mSession = session;
+            Thread worker = new Thread(() -> work(session, previous), "mbe-recording");
+            session.worker = worker;
+            worker.setDaemon(true);
+            worker.setPriority(Thread.MIN_PRIORITY);
+            worker.start();
+        }
+        catch(RuntimeException | Error failure)
+        {
+            mSession = oldSession;
+            mCompletion = previous;
+            closeProducer(producer);
+            throw failure;
+        }
     }
 
     @Override public void stop()
@@ -109,6 +128,7 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
         Session session = mSession;
         if(session == null || !session.accepting) return;
         boolean enabled = mRecordAll || mAliases != null && mAliases.isMbeRecordingEnabled();
+        if(enabled) mRecorder.activateMbeRecordingPairing();
         if(session.capturing != enabled)
         {
             session.capturing = enabled;
@@ -127,7 +147,7 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
             // Snapshot provenance on ingress: a completed prior call must not label later unbound frames.
             String token = binding != null && (binding.attribution() == null || !binding.attribution().isComplete()) ?
                 binding.token() : null;
-            if(!session.queue.offer(new Captured(message, boundary, token))) session.boundary.incrementAndGet();
+            if(!session.queue.offer(new Captured(message, boundary, token, binding))) session.boundary.incrementAndGet();
             LockSupport.unpark(session.worker);
         }
         finally { session.producers.decrementAndGet(); }
@@ -142,6 +162,7 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
             mRecorder.reset();
             for(var identifiers: mIdentifiers) identifiers.clear();
             java.util.Arrays.fill(mWorkerCallReferences, null);
+            java.util.Arrays.fill(mWorkerCaptureComplete, COMPLETE);
             mRecorder.start();
             long boundary = session.boundary.get();
             while(true)
@@ -177,7 +198,14 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
                     {
                         int slot = message.getTimeslot();
                         if(slot >= 0 && slot < mWorkerCallReferences.length)
+                        {
                             mWorkerCallReferences[slot] = SourceCallReference.fromToken(captured.callToken());
+                            AudioActivityCallEvent binding = captured.binding();
+                            long capturedBoundary = captured.boundary();
+                            mWorkerCaptureComplete[slot] = () -> !session.accepting ||
+                                session.boundary.get() != capturedBoundary || binding == null ||
+                                binding.attribution() == null || binding.attribution().isComplete();
+                        }
                         mRecorder.receive(message);
                     }
                     else if(captured.value() instanceof IdentifierUpdateNotification update)
@@ -194,7 +222,6 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
             }
             if(boundary != session.boundary.get()) discardPartial();
             mRecorder.stop();
-            session.completion.complete(null);
         }
         catch(Throwable exception)
         {
@@ -202,8 +229,19 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
             LOG.warn("MBE recording worker stopped", exception);
             session.accepting = false;
             session.queue.clear();
-            session.completion.complete(null);
         }
+        finally
+        {
+            try { closeProducer(session.producer); }
+            finally { session.completion.complete(null); }
+        }
+    }
+
+    private static void closeProducer(AutoCloseable producer)
+    {
+        if(producer == null) return;
+        try { producer.close(); }
+        catch(Exception exception) { LOG.warn("Couldn't release MBE recording producer", exception); }
     }
 
     private void discardPartial()
@@ -213,18 +251,24 @@ public final class AsyncMbeRecorder extends Module implements IMessageListener, 
         finally { mDiscard = false; }
         for(var identifiers: mIdentifiers) identifiers.clear();
         java.util.Arrays.fill(mWorkerCallReferences, null);
+        java.util.Arrays.fill(mWorkerCaptureComplete, COMPLETE);
     }
 
-    private record Captured(Object value, long boundary, String callToken) {}
+    private record Captured(Object value, long boundary, String callToken, AudioActivityCallEvent binding) {}
     private static final class Session
     {
         private final BoundedMpscReferenceQueue<Captured> queue;
+        private final AutoCloseable producer;
         private final AtomicLong boundary = new AtomicLong();
         private final AtomicInteger producers = new AtomicInteger();
         private volatile boolean capturing;
         private final CompletableFuture<Void> completion = new CompletableFuture<>();
         private volatile boolean accepting = true;
         private volatile Thread worker;
-        private Session(int capacity) { queue = new BoundedMpscReferenceQueue<>(capacity); }
+        private Session(int capacity, AutoCloseable producer)
+        {
+            queue = new BoundedMpscReferenceQueue<>(capacity);
+            this.producer = producer;
+        }
     }
 }

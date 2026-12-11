@@ -100,7 +100,10 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
     static final int DEFAULT_MAXIMUM_COHORT_LEGS = 32;
     static final long DEFAULT_MAXIMUM_AUDIO_SAMPLES_PER_LEG = 4_800_000L;
     static final long DEFAULT_MAXIMUM_RETAINED_AUDIO_SAMPLES = 32_000_000L;
-    private static final int MAXIMUM_FINGERPRINTS_PER_LEG = 6_000;
+    private static final int MAXIMUM_MATCH_FINGERPRINTS_PER_LEG = 6_000;
+    // Retain exact raw-frame evidence for the full bounded PCM recording, including linked duration chunks.
+    private static final int MAXIMUM_RECORDING_FINGERPRINTS_PER_LEG =
+        (int)(DEFAULT_MAXIMUM_AUDIO_SAMPLES_PER_LEG / 160L);
     private static final long MAXIMUM_SHARED_FRAME_SITE_DELTA_MILLISECONDS = 500L;
     private static final int SHARED_FRAME_DELTA_CONSISTENCY_MILLISECONDS = 100;
     private static final int SHARED_FRAME_DELTA_RADIUS_MILLISECONDS =
@@ -2564,14 +2567,14 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
             audioBuffers.add(frame);
             audioSampleCount += frame.length;
 
-            if(voiceFrameFingerprints.size() < MAXIMUM_FINGERPRINTS_PER_LEG &&
+            if(voiceFrameFingerprints.size() < MAXIMUM_RECORDING_FINGERPRINTS_PER_LEG &&
                 event.voiceFrameFingerprint() != 0L && event.voiceFrameTimestamp() > 0L)
             {
                 voiceFrameFingerprints.add(new TimestampedVoiceFingerprint(event.voiceFrameFingerprint(),
                     event.voiceFrameTimestamp()));
             }
 
-            if(correctedVoiceFrameFingerprints.size() < MAXIMUM_FINGERPRINTS_PER_LEG &&
+            if(correctedVoiceFrameFingerprints.size() < MAXIMUM_MATCH_FINGERPRINTS_PER_LEG &&
                 event.correctedVoiceFrameFingerprint() != 0L && event.voiceFrameTimestamp() > 0L)
             {
                 correctedVoiceFrameFingerprints.add(new TimestampedVoiceFingerprint(
@@ -2795,6 +2798,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
 
             for(TimestampedVoiceFingerprint fingerprint : fingerprints)
             {
+                if(frameCount >= MAXIMUM_MATCH_FINGERPRINTS_PER_LEG) break;
                 if(fingerprint != null && fingerprint.fingerprint() != 0L &&
                     fingerprint.carrierTimestamp() > 0L)
                 {

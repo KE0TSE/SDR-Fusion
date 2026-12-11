@@ -22,21 +22,18 @@
 
 package io.github.dsheirer.audio.codec.mbe;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.message.IMessageListener;
 import io.github.dsheirer.module.Module;
 import io.github.dsheirer.preference.TimestampFormat;
 import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.record.MbeRecordingPairing;
 import io.github.dsheirer.sample.Listener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Date;
 
 /**
@@ -55,6 +52,26 @@ public abstract class MBECallSequenceRecorder extends Module implements IMessage
     protected String mSite;
     private int mCallNumber = 1;
     private java.util.function.BiPredicate<MBECallSequence,Integer> mRecordingPolicy = (sequence, timeslot) -> true;
+    private volatile MbeRecordingPairing mMbeRecordingPairing;
+    private static final AutoCloseable UNPAIRED_PRODUCER = () -> {};
+
+    public void setMbeRecordingPairing(MbeRecordingPairing pairing)
+    {
+        mMbeRecordingPairing = pairing;
+    }
+
+    /** Cheap activation only; the service's worker is started by its lifecycle owner. */
+    void activateMbeRecordingPairing()
+    {
+        MbeRecordingPairing pairing = mMbeRecordingPairing;
+        if(pairing != null) pairing.activate();
+    }
+
+    AutoCloseable registerMbeRecordingProducer()
+    {
+        MbeRecordingPairing pairing = mMbeRecordingPairing;
+        return pairing != null ? pairing.registerProducer() : UNPAIRED_PRODUCER;
+    }
 
     public void setRecordingPolicy(java.util.function.BiPredicate<MBECallSequence,Integer> policy)
     {
@@ -84,11 +101,17 @@ public abstract class MBECallSequenceRecorder extends Module implements IMessage
     public void setCallReferenceContext(java.util.function.IntFunction<String> context)
     { mCallReferenceContext = java.util.Objects.requireNonNull(context); }
 
+    private java.util.function.IntFunction<java.util.function.BooleanSupplier> mCallCompletionContext = slot -> () -> true;
+
+    public void setCallCompletionContext(java.util.function.IntFunction<java.util.function.BooleanSupplier> context)
+    { mCallCompletionContext = java.util.Objects.requireNonNull(context); }
+
     protected MBECallSequence newCallSequence(String protocol, int timeslot)
     {
         MBECallSequence sequence = new MBECallSequence(protocol);
         sequence.setRecordingIdentifiers(mIdentifierContext.apply(timeslot));
         sequence.setRecordingReferenceSupplier(() -> mCallReferenceContext.apply(timeslot));
+        sequence.setRecordingCaptureComplete(mCallCompletionContext.apply(timeslot));
         return sequence;
     }
 
@@ -167,28 +190,16 @@ public abstract class MBECallSequenceRecorder extends Module implements IMessage
             Path recordingDirectory = mUserPreferences.getDirectoryPreference().getDirectoryRecording();
             Path filePath = recordingDirectory.resolve(sb.toString());
 
-            Path temporary = null;
+            MbeRecordingPairing pairing = mMbeRecordingPairing;
+            if(sequence.getRecordingCallReference() != null && pairing != null &&
+                pairing.capture(sequence, filePath, timeslot, sequence.getRecordingCaptureComplete())) return;
             try
             {
-                temporary = Files.createTempFile(recordingDirectory, ".mbe-", ".tmp");
-                try(OutputStream outputStream = Files.newOutputStream(temporary))
-                {
-                    new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(outputStream, sequence);
-                }
-                // No non-atomic fallback: a watcher must never see a partially written .mbe file.
-                Files.move(temporary, filePath, StandardCopyOption.ATOMIC_MOVE);
+                MbeRecordingFiles.write(sequence, filePath);
             }
             catch(IOException ioe)
             {
                 mLog.error("Couldn't write MBE call sequence to path [" + filePath + "]", ioe);
-            }
-            finally
-            {
-                if(temporary != null)
-                {
-                    try { Files.deleteIfExists(temporary); }
-                    catch(IOException ioe) { mLog.warn("Couldn't remove incomplete MBE recording", ioe); }
-                }
             }
         }
     }

@@ -20,6 +20,9 @@ import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.audio.call.AudioCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEventType;
 import io.github.dsheirer.audio.call.CallEncryptionState;
+import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
+import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptor;
+import io.github.dsheirer.bits.BinaryMessage;
 import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.module.decode.dmr.message.data.header.VoiceHeader;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.GroupVoiceChannelUser;
@@ -29,6 +32,7 @@ import io.github.dsheirer.module.decode.dmr.sync.DMRSyncPattern;
 import io.github.dsheirer.preference.UserPreferences;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -287,9 +291,15 @@ class DMRAudioModuleTest
     }
 
     @Test
-    void nonP25AudioCarriesCarrierTimestampWithoutDuplicateFingerprint()
+    void audioCarriesRawReceivedFingerprintsBeforeDecryptionOrCodecMutation() throws Exception
     {
-        IAudioCodec codec = new TestAudioCodec();
+        assertRawReceivedFingerprints(false);
+        assertRawReceivedFingerprints(true);
+    }
+
+    private void assertRawReceivedFingerprints(boolean encrypted) throws Exception
+    {
+        IAudioCodec codec = new TestAudioCodec(true);
         DMRAudioModule module = new DMRAudioModule(new UserPreferences(), AliasList.empty("timestamp"), TIMESLOT)
         {
             @Override
@@ -309,17 +319,38 @@ class DMRAudioModuleTest
 
         try
         {
-            module.receive(clearVoiceHeader(1_000L));
-            module.receive(voice(1_200L));
-            AudioCallEvent audio = events.stream()
-                .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME).findFirst().orElseThrow();
-            assertEquals(0L, audio.voiceFrameFingerprint());
-            assertEquals(1_200L, audio.voiceFrameTimestamp());
+            module.receive(voiceHeader(1_000L, encrypted));
+            if(encrypted)
+            {
+                Field decryptor = DMRAudioModule.class.getDeclaredField("mVoiceFrameDecryptor");
+                decryptor.setAccessible(true);
+                decryptor.set(module, mutatingDecryptor());
+            }
+            VoiceAMessage voice = voice(1_200L);
+            List<Long> rawFingerprints = voice.getAMBEFrames().stream().map(VoiceFrameFingerprint::compute).toList();
+            module.receive(voice);
+            List<AudioCallEvent> audio = events.stream()
+                .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME).toList();
+            assertEquals(rawFingerprints, audio.stream().map(AudioCallEvent::voiceFrameFingerprint).toList());
+            assertEquals(3, audio.size());
+            assertTrue(audio.stream().allMatch(event -> event.voiceFrameTimestamp() == 1_200L &&
+                event.snapshot().timeslot() == TIMESLOT && event.audioFrame().length == 160));
         }
         finally
         {
             module.dispose();
         }
+    }
+
+    private static VoiceFrameDecryptor mutatingDecryptor()
+    {
+        return new VoiceFrameDecryptor()
+        {
+            @Override public boolean isImplemented() { return true; }
+            @Override public void reset() { }
+            @Override public byte[] decrypt(byte[] frame) { Arrays.fill(frame, (byte)0x22); return frame; }
+            @Override public BinaryMessage decrypt(BinaryMessage frame) { return frame; }
+        };
     }
 
     @Test
@@ -439,6 +470,11 @@ class DMRAudioModuleTest
 
     private static final class TestAudioCodec implements IAudioCodec
     {
+        private final boolean mMutateInput;
+
+        private TestAudioCodec() { this(false); }
+        private TestAudioCodec(boolean mutateInput) { mMutateInput = mutateInput; }
+
         @Override
         public String getCodecName()
         {
@@ -454,6 +490,7 @@ class DMRAudioModuleTest
         @Override
         public IAudioWithMetadata getAudioWithMetadata(byte[] frame)
         {
+            if(mMutateInput) Arrays.fill(frame, (byte)0x55);
             return new IAudioWithMetadata()
             {
                 @Override

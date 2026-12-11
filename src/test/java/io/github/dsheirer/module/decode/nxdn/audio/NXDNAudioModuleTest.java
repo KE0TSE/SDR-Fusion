@@ -21,6 +21,9 @@ import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.audio.call.AudioCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEventType;
 import io.github.dsheirer.audio.call.CallEncryptionState;
+import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
+import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptor;
+import io.github.dsheirer.bits.BinaryMessage;
 import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.module.decode.nxdn.layer2.LICH;
 import io.github.dsheirer.module.decode.nxdn.layer3.NXDNMessageType;
@@ -176,9 +179,15 @@ class NXDNAudioModuleTest
     }
 
     @Test
-    void nonP25AudioCarriesCarrierTimestampWithoutDuplicateFingerprint()
+    void audioCarriesRawReceivedFingerprintsBeforeDecryptionOrCodecMutation() throws Exception
     {
-        IAudioCodec codec = new TestAudioCodec();
+        assertRawReceivedFingerprints(false);
+        assertRawReceivedFingerprints(true);
+    }
+
+    private void assertRawReceivedFingerprints(boolean encrypted) throws Exception
+    {
+        IAudioCodec codec = new TestAudioCodec(new float[160], true);
         NXDNAudioModule module = new NXDNAudioModule(new UserPreferences(), AliasList.empty("timestamp"))
         {
             @Override
@@ -199,16 +208,39 @@ class NXDNAudioModuleTest
         try
         {
             module.receive(voiceCall(1_000L, 101, 202, LICH.RTCH_OUTBOUND_SINGLE_FACCH1_FACCH1));
-            module.receive(audio(1_200L, LICH.RTCH_OUTBOUND_SUPER_VOICE_VOICE));
-            AudioCallEvent audio = events.stream()
-                .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME).findFirst().orElseThrow();
-            assertEquals(0L, audio.voiceFrameFingerprint());
-            assertEquals(1_200L, audio.voiceFrameTimestamp());
+            if(encrypted)
+            {
+                Field state = NXDNAudioModule.class.getDeclaredField("mEncryptionState");
+                state.setAccessible(true);
+                state.set(module, CallEncryptionState.ENCRYPTED);
+                Field decryptor = NXDNAudioModule.class.getDeclaredField("mDecryptor");
+                decryptor.setAccessible(true);
+                decryptor.set(module, mutatingDecryptor());
+            }
+            List<byte[]> frames = List.of(new byte[9], new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9});
+            List<Long> rawFingerprints = frames.stream().map(VoiceFrameFingerprint::compute).toList();
+            module.receive(new Audio(AudioCodec.HALF_RATE, frames, 1_200L, 3, LICH.RTCH_OUTBOUND_SUPER_VOICE_VOICE));
+            List<AudioCallEvent> audio = events.stream()
+                .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME).toList();
+            assertEquals(rawFingerprints, audio.stream().map(AudioCallEvent::voiceFrameFingerprint).toList());
+            assertEquals(List.of(1_200L, 1_220L), audio.stream().map(AudioCallEvent::voiceFrameTimestamp).toList());
+            assertTrue(audio.stream().allMatch(event -> event.snapshot().timeslot() == 0 && event.audioFrame().length == 160));
         }
         finally
         {
             module.dispose();
         }
+    }
+
+    private static VoiceFrameDecryptor mutatingDecryptor()
+    {
+        return new VoiceFrameDecryptor()
+        {
+            @Override public boolean isImplemented() { return true; }
+            @Override public void reset() { }
+            @Override public byte[] decrypt(byte[] frame) { Arrays.fill(frame, (byte)0x22); return frame; }
+            @Override public BinaryMessage decrypt(BinaryMessage frame) { return frame; }
+        };
     }
 
     @Test
@@ -416,6 +448,7 @@ class NXDNAudioModuleTest
     private static final class TestAudioCodec implements IAudioCodec
     {
         private final float[] mAudio;
+        private final boolean mMutateInput;
 
         private TestAudioCodec()
         {
@@ -424,7 +457,13 @@ class NXDNAudioModuleTest
 
         private TestAudioCodec(float[] audio)
         {
+            this(audio, false);
+        }
+
+        private TestAudioCodec(float[] audio, boolean mutateInput)
+        {
             mAudio = audio;
+            mMutateInput = mutateInput;
         }
 
         @Override
@@ -442,6 +481,7 @@ class NXDNAudioModuleTest
         @Override
         public IAudioWithMetadata getAudioWithMetadata(byte[] frame)
         {
+            if(mMutateInput) Arrays.fill(frame, (byte)0x55);
             return new IAudioWithMetadata()
             {
                 @Override
