@@ -164,6 +164,76 @@ class TunerSerialReconciliationTest
     }
 
     @Test
+    void incompleteIdentityHoldsOnlyItsFamilyWithoutRemovingOrRebindingItsHealthyOwner()
+    {
+        for(TunerClass family: List.of(TunerClass.RTL2832, TunerClass.AIRSPY, TunerClass.AIRSPY_HF))
+        {
+            for(boolean unreadableFirst: List.of(false, true))
+            {
+                try(Fixture manager = new Fixture())
+                {
+                    UsbRadio healthy = new UsbRadio(family, 1, 1, "healthy", true);
+                    assertEquals(1, manager.reconcileIdentifiedUsbTuners(List.of(healthy), true, false));
+                    Tuner runtime = healthy.getTuner();
+                    String identity = healthy.getId();
+                    List<TunerIdentityBinding> bindings = List.copyOf(manager.settings.bindings);
+                    UsbRadio unreadable = new UsbRadio(family, 2, 2, "", false);
+                    UsbRadio sameFamily = new UsbRadio(family, 3, 3, "new-same-family", true);
+                    UsbRadio hackrf = new UsbRadio(TunerClass.HACKRF, 4, 4, "", true);
+                    TunerClass otherFamily = family == TunerClass.RTL2832 ? TunerClass.AIRSPY : TunerClass.RTL2832;
+                    UsbRadio other = new UsbRadio(otherFamily, 5, 5, "other-family", true);
+                    List<DiscoveredUSBTuner> inventory = new ArrayList<>(List.of(
+                        new UsbRadio(family, 1, 1, "healthy", true), sameFamily, hackrf, other));
+                    inventory.add(unreadableFirst ? 0 : inventory.size(), unreadable);
+
+                    assertEquals(TunerManager.USB_RESCAN_FAILED,
+                        manager.reconcileIdentifiedUsbTuners(inventory, true, true));
+                    assertEquals(0, unreadable.created.get());
+                    assertEquals(0, sameFamily.created.get(), "The unreadable unit could share this serial");
+                    assertSame(runtime, healthy.getTuner());
+                    assertSame(healthy, manager.getDiscoveredTunerRegistry().find(identity));
+                    assertTrue(healthy.isAvailable());
+                    assertEquals(1, healthy.created.get());
+                    assertEquals(0, healthy.closed.get());
+                    assertEquals(bindings, manager.settings.bindings.stream()
+                        .filter(binding -> binding.family().equals(family.name())).toList());
+                    assertEquals(1, hackrf.created.get());
+                    assertEquals(1, other.created.get());
+                    assertTrue(hackrf.isAvailable());
+                    assertTrue(other.isAvailable());
+                    assertEquals(3, manager.getDiscoveredTunerRegistry().snapshot().size());
+                }
+            }
+        }
+    }
+
+    @Test
+    void incompleteIdentityDoesNotBlockAnotherFamilysExistingRuntimeRecovery()
+    {
+        for(TunerClass family: List.of(TunerClass.RTL2832, TunerClass.AIRSPY, TunerClass.AIRSPY_HF))
+        {
+            try(Fixture manager = new Fixture())
+            {
+                UsbRadio hackrf = new UsbRadio(TunerClass.HACKRF, 1, 1, "", true);
+                assertEquals(1, manager.reconcileIdentifiedUsbTuners(List.of(hackrf), true, false));
+                Tuner previous = hackrf.getTuner();
+                hackrf.setErrorMessage("synthetic runtime failure");
+                assertEquals(1, hackrf.closed.get());
+
+                assertEquals(TunerManager.USB_RESCAN_FAILED, manager.reconcileIdentifiedUsbTuners(List.of(
+                    new UsbRadio(family, 2, 2, "", false),
+                    new UsbRadio(TunerClass.HACKRF, 1, 1, "", true)), true, true));
+
+                assertSame(hackrf, manager.getDiscoveredTunerRegistry().find(hackrf.getId()));
+                assertTrue(hackrf.isAvailable());
+                assertNotSame(previous, hackrf.getTuner());
+                assertEquals(2, hackrf.created.get());
+                assertEquals(1, hackrf.closed.get());
+            }
+        }
+    }
+
+    @Test
     void anIncompleteKnownAttachmentBlocksAnotherPortFromBorrowingItsSavedSerialIdentity()
     {
         try(Fixture manager = new Fixture())

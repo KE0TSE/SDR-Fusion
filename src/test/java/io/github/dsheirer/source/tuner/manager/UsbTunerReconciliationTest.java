@@ -162,6 +162,61 @@ class UsbTunerReconciliationTest
     }
 
     @Test
+    void failedCleanupRetainsOwnershipAndDoesNotSkipPeersOrEitherDiscoveryBackend()
+    {
+        AtomicInteger usbScans = new AtomicInteger(), rspScans = new AtomicInteger();
+        try(Fixture manager = new Fixture()
+        {
+            @Override int discoverUSBTuners(boolean explicit)
+            {
+                usbScans.incrementAndGet();
+                return reconcileUsbTuners(List.of(new Radio(1), new Radio(2), new Radio(3)), true, true);
+            }
+            @Override int discoverSdrPlayTuners(boolean explicit) { rspScans.incrementAndGet(); return 0; }
+        })
+        {
+            Radio first = new Radio(1), second = new Radio(2), healthy = new Radio(3);
+            manager.reconcileUsbTuners(List.of(first, second, healthy));
+            Tuner firstRuntime = first.getTuner(), healthyRuntime = healthy.getTuner();
+            first.stopFailures = 2; // The initial cleanup and the same scan's recovery both fail.
+            first.beforeStart = () -> assertEquals(first.created, first.closed.get(),
+                "A replacement must wait for successful cleanup of the preceding runtime");
+            first.enableManagedRecovery();
+            second.enableManagedRecovery();
+            first.runtimeListener.setErrorMessage("first runtime failed");
+            second.runtimeListener.setErrorMessage("second runtime failed");
+
+            assertEquals(TunerManager.USB_RESCAN_FAILED, manager.discoverHardwareTuners(false));
+            assertEquals(1, usbScans.get());
+            assertEquals(1, rspScans.get());
+            assertSame(firstRuntime, first.getTuner());
+            assertEquals(1, first.created);
+            assertEquals(0, first.closed.get());
+            assertEquals(TunerStatus.ERROR, first.getTunerStatus());
+            assertFalse(first.isAvailable());
+            assertDoesNotThrow(firstRuntime::start);
+            assertEquals(1, first.started, "A runtime with incomplete cleanup must not start again");
+            assertTrue(second.isAvailable());
+            assertEquals(2, second.created);
+            assertEquals(1, second.closed.get());
+            assertSame(healthyRuntime, healthy.getTuner());
+            assertEquals(1, healthy.created);
+            assertEquals(0, healthy.closed.get());
+
+            assertEquals(1, manager.discoverHardwareTuners(true));
+            assertEquals(2, usbScans.get());
+            assertEquals(2, rspScans.get());
+            assertTrue(first.isAvailable());
+            assertNotSame(firstRuntime, first.getTuner());
+            assertEquals(2, first.created);
+            assertEquals(1, first.closed.get());
+            assertEquals(2, first.started);
+            assertSame(healthyRuntime, healthy.getTuner());
+            assertEquals(0, healthy.closed.get());
+        }
+    }
+
+    @Test
     void incompleteShutdownNeverAllocatesReplacementOrForgetsOldOwner()
     {
         try(Fixture manager = new Fixture())
@@ -273,7 +328,7 @@ class UsbTunerReconciliationTest
         }
     }
 
-    private static final class Fixture extends TunerManager implements AutoCloseable
+    private static class Fixture extends TunerManager implements AutoCloseable
     {
         Fixture() { super(null); }
         @Override boolean startAndConfigureTuner(DiscoveredTuner radio)
@@ -288,7 +343,7 @@ class UsbTunerReconciliationTest
 
     private static final class Radio extends DiscoveredUSBTuner
     {
-        int created;
+        int created, started, stopFailures;
         ITunerErrorListener runtimeListener;
         final AtomicInteger closed = new AtomicInteger();
         boolean failStart, stopComplete = true;
@@ -304,9 +359,18 @@ class UsbTunerReconciliationTest
             {
                 @Override public void start() throws SourceException
                 {
+                    started++;
                     if(failStart) throw new SourceException("test startup failure");
                 }
-                @Override public void stop() { closed.incrementAndGet(); }
+                @Override public void stop()
+                {
+                    if(stopFailures > 0)
+                    {
+                        stopFailures--;
+                        throw new IllegalStateException("test cleanup failure");
+                    }
+                    closed.incrementAndGet();
+                }
                 @Override public void apply(TunerConfiguration config) throws SourceException
                 { setFrequency(855_000_000); }
             };

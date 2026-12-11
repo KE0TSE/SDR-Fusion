@@ -56,11 +56,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
@@ -441,8 +443,9 @@ public class TunerManager implements IDiscoveredTunerStatusListener
     }
 
     /** The lifecycle worker consumes bounded fault slots before enumeration, even if enumeration itself fails. */
-    void processUsbRuntimeFailures()
+    boolean processUsbRuntimeFailures()
     {
+        boolean complete = true;
         List<DiscoveredHardwareTuner> failed = new ArrayList<>();
         List<DiscoveredTuner> inventory = mDiscoveredTunerRegistry.snapshot();
         for(DiscoveredTuner discovered: inventory)
@@ -488,9 +491,19 @@ public class TunerManager implements IDiscoveredTunerStatusListener
         }
         for(DiscoveredHardwareTuner hardware: failed)
         {
-            mUsbRecoveryListener.tunerUnavailable(hardware);
-            hardware.stop();
+            try
+            {
+                mUsbRecoveryListener.tunerUnavailable(hardware);
+                hardware.stop();
+            }
+            catch(RuntimeException | LinkageError failure)
+            {
+                complete = false;
+                mLog.error("Unable to clean up failed tuner [{}]; retaining its runtime for another cleanup attempt",
+                    hardware.getId(), failure);
+            }
         }
+        return complete;
     }
 
     /**
@@ -505,7 +518,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener
     int discoverHardwareTuners(boolean explicit)
     {
         if(mStopping) return USB_RESCAN_UNAVAILABLE;
-        processUsbRuntimeFailures();
+        boolean cleanupComplete = processUsbRuntimeFailures();
         int usb;
         int rsp;
         try { usb = discoverUSBTuners(explicit); }
@@ -520,7 +533,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener
             mLog.error("Unable to scan SDRplay tuners", failure);
             rsp = USB_RESCAN_FAILED;
         }
-        if(usb == USB_RESCAN_FAILED || rsp == USB_RESCAN_FAILED) return USB_RESCAN_FAILED;
+        if(!cleanupComplete || usb == USB_RESCAN_FAILED || rsp == USB_RESCAN_FAILED) return USB_RESCAN_FAILED;
         if(usb == USB_RESCAN_UNAVAILABLE && rsp == USB_RESCAN_UNAVAILABLE) return USB_RESCAN_UNAVAILABLE;
         return Math.max(0, usb) + Math.max(0, rsp);
     }
@@ -608,18 +621,21 @@ public class TunerManager implements IDiscoveredTunerStatusListener
     int reconcileIdentifiedUsbTuners(List<DiscoveredUSBTuner> connected, boolean complete, boolean explicit)
     {
         if(!complete) return USB_RESCAN_FAILED;
+        Set<TunerClass> incompleteFamilies = EnumSet.noneOf(TunerClass.class);
+        for(DiscoveredUSBTuner candidate: connected)
+        {
+            if(serialFamily(candidate.getTunerClass()) && !candidate.identityReadComplete())
+                incompleteFamilies.add(candidate.getTunerClass());
+        }
         List<DiscoveredUSBTuner> usable = new ArrayList<>();
         List<DiscoveredUSBTuner> identified = new ArrayList<>();
         List<TunerIdentityResolver.Observation> observations = new ArrayList<>();
         for(DiscoveredUSBTuner candidate: connected)
         {
+            // Unknown identity can collide only within its family. Leave that family's owners untouched,
+            // but let independent radios enter and recover even when they share this USB inventory.
+            if(incompleteFamilies.contains(candidate.getTunerClass())) continue;
             if(!serialFamily(candidate.getTunerClass())) { usable.add(candidate); continue; }
-            if(!candidate.identityReadComplete())
-            {
-                // An unreadable unit may share the serial of another attachment. A partial identity
-                // inventory cannot establish uniqueness or transfer saved ownership safely.
-                return USB_RESCAN_FAILED;
-            }
             DiscoveredUSBTuner known = mDiscoveredTunerRegistry.snapshot().stream()
                 .filter(value -> value instanceof DiscoveredUSBTuner usb && usb.isSameAttachment(candidate))
                 .map(value -> (DiscoveredUSBTuner)value).findFirst().orElse(null);
@@ -649,8 +665,8 @@ public class TunerManager implements IDiscoveredTunerStatusListener
             candidate.bindIdentity(identity.id(), identity.serial());
             usable.add(candidate);
         }
-        int result = reconcileUsbTuners(usable, true, explicit);
-        return result;
+        int result = reconcileHardwareTuners(usable, DiscoveredUSBTuner.class, true, explicit, incompleteFamilies);
+        return !incompleteFamilies.isEmpty() && result != USB_RESCAN_UNAVAILABLE ? USB_RESCAN_FAILED : result;
     }
 
     private static String rspIdentityFamily(DiscoveredRspTuner tuner)
@@ -740,6 +756,13 @@ public class TunerManager implements IDiscoveredTunerStatusListener
                                        Class<? extends DiscoveredHardwareTuner> family,
                                        boolean inventoryComplete, boolean explicit)
     {
+        return reconcileHardwareTuners(connected, family, inventoryComplete, explicit, Set.of());
+    }
+
+    private int reconcileHardwareTuners(List<? extends DiscoveredHardwareTuner> connected,
+                                       Class<? extends DiscoveredHardwareTuner> family,
+                                       boolean inventoryComplete, boolean explicit, Set<TunerClass> incompleteFamilies)
+    {
         if(!inventoryComplete) return USB_RESCAN_FAILED;
         synchronized(mUsbAttachLock)
         {
@@ -748,75 +771,85 @@ public class TunerManager implements IDiscoveredTunerStatusListener
             boolean failed = false;
             for(DiscoveredTuner candidate: mDiscoveredTunerRegistry.snapshot())
             {
-                if(!family.isInstance(candidate)) continue;
-                DiscoveredHardwareTuner existing = (DiscoveredHardwareTuner)candidate;
-                if(mAutomaticUsbRecovery) existing.enableManagedRecovery();
-                if(!existing.isEnabled()) mUsbRecoveryListener.tunerDisabled(existing);
-                DiscoveredHardwareTuner attached = connected.stream().filter(device ->
-                    existing.getId().equals(device.getId())).findFirst().orElse(null);
-                if(attached != null)
-                {
-                    existing.bindIdentity(existing.getId(), attached.hardwareSerial());
-                    existing.setIdentityBlocked(attached.isIdentityBlocked());
-                    boolean newAttachment = !existing.isSameAttachment(attached) || existing.getTunerStatus() == TunerStatus.REMOVED;
-                    boolean failedRuntime = existing.getTunerStatus() == TunerStatus.ERROR;
-                    if(existing.isEnabled() && (newAttachment || failedRuntime))
-                    {
-                        if(!mUsbRecoveryMonitor.mayRetry(existing.getId(), existing.operatorGeneration(), explicit, newAttachment))
-                        {
-                            failed = true;
-                            continue;
-                        }
-                        existing.markRecoveryNeeded("Reconnecting the USB radio.");
-                        mUsbRecoveryListener.tunerUnavailable(existing);
-                        if(newAttachment) existing.recoverAttachment(attached);
-                        else existing.restart();
-                        if(existing.isAvailable())
-                        {
-                            changed++;
-                            mUsbRecoveryMonitor.recovered(existing.getId());
-                        }
-                        else
-                        {
-                            mUsbRecoveryMonitor.failed(existing.getId(), existing.operatorGeneration());
-                            failed = true;
-                        }
-                    }
-                    else if(newAttachment)
-                    {
-                        existing.recoverAttachment(attached); // Disabled devices update attachment identity only.
-                    }
-                    if(existing.isAvailable() && existing.getOperatorState() == DiscoveredTuner.OperatorState.LIVE)
-                        mUsbRecoveryListener.tunerAvailable(existing);
-                    continue;
-                }
-                // SDRplay lists available devices and may omit one selected by this application. Its native
-                // removal/failure handoff, not a missing available descriptor, retires a healthy active runtime.
-                if(existing instanceof DiscoveredRspTuner && existing.isAvailable() && existing.hasTuner())
-                {
-                    if(existing.getOperatorState() == DiscoveredTuner.OperatorState.LIVE)
-                        mUsbRecoveryListener.tunerAvailable(existing);
-                    continue;
-                }
-                // A concurrent settings operation keeps ownership. A later scan can retry without blocking allocation.
-                if(!existing.tryAcquireForAllocation()) { failed = true; continue; }
-                boolean missing = existing.getTunerStatus() == TunerStatus.REMOVED && !existing.hasTuner();
+                if(!family.isInstance(candidate) || incompleteFamilies.contains(candidate.getTunerClass())) continue;
                 try
                 {
-                    existing.tunerRemoved();
+                    DiscoveredHardwareTuner existing = (DiscoveredHardwareTuner)candidate;
+                    if(mAutomaticUsbRecovery) existing.enableManagedRecovery();
+                    if(!existing.isEnabled()) mUsbRecoveryListener.tunerDisabled(existing);
+                    DiscoveredHardwareTuner attached = connected.stream().filter(device ->
+                        existing.getId().equals(device.getId())).findFirst().orElse(null);
+                    if(attached != null)
+                    {
+                        existing.bindIdentity(existing.getId(), attached.hardwareSerial());
+                        existing.setIdentityBlocked(attached.isIdentityBlocked());
+                        boolean newAttachment = !existing.isSameAttachment(attached) || existing.getTunerStatus() == TunerStatus.REMOVED;
+                        boolean failedRuntime = existing.getTunerStatus() == TunerStatus.ERROR;
+                        if(existing.isEnabled() && (newAttachment || failedRuntime))
+                        {
+                            if(!mUsbRecoveryMonitor.mayRetry(existing.getId(), existing.operatorGeneration(), explicit, newAttachment))
+                            {
+                                failed = true;
+                                continue;
+                            }
+                            existing.markRecoveryNeeded("Reconnecting the USB radio.");
+                            mUsbRecoveryListener.tunerUnavailable(existing);
+                            if(newAttachment) existing.recoverAttachment(attached);
+                            else existing.restart();
+                            if(existing.isAvailable())
+                            {
+                                changed++;
+                                mUsbRecoveryMonitor.recovered(existing.getId());
+                            }
+                            else
+                            {
+                                mUsbRecoveryMonitor.failed(existing.getId(), existing.operatorGeneration());
+                                failed = true;
+                            }
+                        }
+                        else if(newAttachment)
+                        {
+                            existing.recoverAttachment(attached); // Disabled devices update attachment identity only.
+                        }
+                        if(existing.isAvailable() && existing.getOperatorState() == DiscoveredTuner.OperatorState.LIVE)
+                            mUsbRecoveryListener.tunerAvailable(existing);
+                        continue;
+                    }
+                    // SDRplay lists available devices and may omit one selected by this application. Its native
+                    // removal/failure handoff, not a missing available descriptor, retires a healthy active runtime.
+                    if(existing instanceof DiscoveredRspTuner && existing.isAvailable() && existing.hasTuner())
+                    {
+                        if(existing.getOperatorState() == DiscoveredTuner.OperatorState.LIVE)
+                            mUsbRecoveryListener.tunerAvailable(existing);
+                        continue;
+                    }
+                    // A concurrent settings operation keeps ownership. A later scan can retry without blocking allocation.
+                    if(!existing.tryAcquireForAllocation()) { failed = true; continue; }
+                    boolean missing = existing.getTunerStatus() == TunerStatus.REMOVED && !existing.hasTuner();
+                    try
+                    {
+                        existing.tunerRemoved();
+                    }
+                    finally { existing.releaseAfterAllocation(); }
+                    // Never enter channel lifecycle while holding the tuner allocation lock. Retain the absent device's
+                    // identity and operator intent so it can be disabled while missing and recovered after a later replug.
+                    mUsbRecoveryListener.tunerUnavailable(existing);
+                    existing.stop();
+                    if(!existing.isStopComplete())
+                    {
+                        existing.markRecoveryNeeded("USB shutdown did not finish. Restart the receiver before retrying.");
+                        failed = true;
+                        continue;
+                    }
+                    if(!missing) changed++;
                 }
-                finally { existing.releaseAfterAllocation(); }
-                // Never enter channel lifecycle while holding the tuner allocation lock. Retain the absent device's
-                // identity and operator intent so it can be disabled while missing and recovered after a later replug.
-                mUsbRecoveryListener.tunerUnavailable(existing);
-                existing.stop();
-                if(!existing.isStopComplete())
+                catch(RuntimeException | LinkageError failure)
                 {
-                    existing.markRecoveryNeeded("USB shutdown did not finish. Restart the receiver before retrying.");
                     failed = true;
-                    continue;
+                    mUsbRecoveryMonitor.failed(candidate.getId(), candidate.operatorGeneration());
+                    mLog.error("Unable to reconcile tuner [{}]; retaining its runtime until cleanup completes",
+                        candidate.getId(), failure);
                 }
-                if(!missing) changed++;
             }
             for(DiscoveredHardwareTuner device: connected)
             {

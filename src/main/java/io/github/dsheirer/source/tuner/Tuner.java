@@ -100,18 +100,27 @@ public abstract class Tuner implements ISourceEventProcessor, ITunerErrorListene
     {
         if(mRunning.compareAndSet(true, false))
         {
-            if(getChannelSourceManager() != null)
+            try
             {
-                getChannelSourceManager().stopAllChannels();
-                getChannelSourceManager().dispose();
-                mChannelSourceManager = null;
+                if(getChannelSourceManager() != null)
+                {
+                    getChannelSourceManager().stopAllChannels();
+                    getChannelSourceManager().dispose();
+                    mChannelSourceManager = null;
+                }
+
+                getTunerController().stop();
+                getTunerController().dispose();
+
+                mTunerEventBroadcaster.clear();
+                mTunerErrorListener = null;
             }
-
-            getTunerController().stop();
-            getTunerController().dispose();
-
-            mTunerEventBroadcaster.clear();
-            mTunerErrorListener = null;
+            catch(RuntimeException | LinkageError failure)
+            {
+                // Retain lifecycle ownership: a later stop must retry cleanup, and start must not reuse it.
+                mRunning.set(true);
+                throw failure;
+            }
         }
     }
 
