@@ -357,6 +357,7 @@ public class NXDNAudioModule extends AmbeAudioModule
             for(byte[] frame : audio.getAudioFrames())
             {
                 long rawFingerprint = VoiceFrameFingerprint.compute(frame);
+                recordReceivedVoiceFrame(rawFingerprint, timestamp);
                 VoiceFrame marker = mEncryptionContextTracker.createVoiceFrame(timestamp,
                     BinaryMessage.from(frame).toHexString());
 

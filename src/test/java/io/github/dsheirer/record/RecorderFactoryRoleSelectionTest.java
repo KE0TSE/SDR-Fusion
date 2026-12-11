@@ -15,10 +15,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.dsheirer.alias.AliasList;
+import io.github.dsheirer.audio.codec.mbe.AsyncMbeRecorder;
+import io.github.dsheirer.audio.codec.mbe.MBECallSequenceRecorder;
 import io.github.dsheirer.controller.channel.Channel;
 import io.github.dsheirer.module.Module;
+import io.github.dsheirer.module.decode.DecoderType;
+import io.github.dsheirer.module.decode.config.DecodeConfiguration;
 import io.github.dsheirer.module.decode.dmr.DecodeConfigDMR;
 import io.github.dsheirer.module.decode.dmr.audio.DMRCallSequenceRecorder;
+import io.github.dsheirer.module.decode.nbfm.DecodeConfigNBFM;
+import io.github.dsheirer.module.decode.nxdn.DecodeConfigNXDN;
+import io.github.dsheirer.module.decode.nxdn.audio.NXDNCallSequenceRecorder;
+import io.github.dsheirer.module.decode.p25.audio.P25P1CallSequenceRecorder;
+import io.github.dsheirer.module.decode.p25.audio.P25P2CallSequenceRecorder;
 import io.github.dsheirer.module.decode.p25.phase1.DecodeConfigP25Phase1;
 import io.github.dsheirer.module.decode.p25.phase2.DecodeConfigP25Phase2;
 import io.github.dsheirer.preference.UserPreferences;
@@ -26,10 +36,14 @@ import io.github.dsheirer.preference.directory.DirectoryPreference;
 import io.github.dsheirer.record.binary.BinaryRecorder;
 import io.github.dsheirer.record.config.RecordConfiguration;
 import io.github.dsheirer.record.wave.ComplexSamplesWaveRecorder;
+import io.github.dsheirer.source.config.SourceConfigNone;
+import io.github.dsheirer.source.config.SourceConfigRecording;
 import io.github.dsheirer.source.config.SourceConfigRemote;
 import io.github.dsheirer.source.config.SourceConfigTuner;
+import io.github.dsheirer.source.config.SourceConfigTunerMultipleFrequency;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -82,6 +96,63 @@ class RecorderFactoryRoleSelectionTest
             RecorderType.BASEBAND, RecorderType.DEMODULATED_BIT_STREAM, RecorderType.MBE_CALL_SEQUENCE));
 
         assertTrue(modules.isEmpty());
+    }
+
+    @Test
+    void tunerSourcesSelectTheRoleAppropriateCodecRecorder() throws Exception
+    {
+        for(CodecCase test: codecSourcesAndRoles())
+        {
+            RecorderType selection = test.role == Channel.ChannelType.TRAFFIC ?
+                RecorderType.TRAFFIC_MBE_CALL_SEQUENCE : RecorderType.MBE_CALL_SEQUENCE;
+            Channel channel = codecChannel(test.decoder, test.multiple, test.role, selection);
+            List<Module> modules = RecorderFactory.getRecorders(preferences(), channel);
+
+            assertEquals(1, modules.size(), test.toString());
+            MBECallSequenceRecorder recorder = codecRecorder(modules.getFirst());
+            assertEquals(codecRecorderClass(test.decoder), recorder.getClass(), test.toString());
+            var frequency = MBECallSequenceRecorder.class.getDeclaredField("mChannelFrequency");
+            frequency.setAccessible(true);
+            assertEquals(FREQUENCY, frequency.getLong(recorder), "Use the tuner's selected initial frequency");
+
+            channel.getRecordConfiguration().getRecorders().clear();
+            channel.getRecordConfiguration().addRecorder(test.role == Channel.ChannelType.TRAFFIC ?
+                RecorderType.MBE_CALL_SEQUENCE : RecorderType.TRAFFIC_MBE_CALL_SEQUENCE);
+            assertTrue(RecorderFactory.getRecorders(preferences(), channel).isEmpty(),
+                "Adding multiple-frequency sources must preserve the existing recorder role boundary: " + test);
+        }
+    }
+
+    @Test
+    void tunerSourcesInstallAliasSelectedCodecObserversWithoutChannelWideRecording() throws Exception
+    {
+        for(CodecCase test: codecSourcesAndRoles())
+        {
+            Channel channel = codecChannel(test.decoder, test.multiple, test.role);
+            List<Module> modules = RecorderFactory.getRecorders(preferences(), channel, AliasList.empty("Codec selection"));
+
+            assertEquals(1, modules.size(), test.toString());
+            assertEquals(codecRecorderClass(test.decoder), codecRecorder(modules.getFirst()).getClass(), test.toString());
+            assertTrue(channel.getRecordConfiguration().getRecorders().isEmpty());
+        }
+    }
+
+    @Test
+    void nonTunerSourcesAndUnsupportedDecodersDoNotAcquireCodecObservers()
+    {
+        for(var source: List.of(new SourceConfigNone(), new SourceConfigRecording(), new SourceConfigRemote()))
+        {
+            Channel channel = channel(Channel.ChannelType.STANDARD, RecorderType.MBE_CALL_SEQUENCE);
+            channel.setSourceConfiguration(source);
+            assertTrue(RecorderFactory.getRecorders(preferences(), channel, AliasList.empty("Codec selection")).isEmpty());
+        }
+        for(boolean multiple: List.of(false, true))
+        {
+            Channel channel = codecChannel(DecoderType.DMR, multiple, Channel.ChannelType.STANDARD,
+                RecorderType.MBE_CALL_SEQUENCE);
+            channel.setDecodeConfiguration(new DecodeConfigNBFM());
+            assertTrue(RecorderFactory.getRecorders(preferences(), channel, AliasList.empty("Codec selection")).isEmpty());
+        }
     }
 
     @Test
@@ -143,6 +214,59 @@ class RecorderFactoryRoleSelectionTest
         source.setFrequency(FREQUENCY);
         channel.setSourceConfiguration(source);
         return channel;
+    }
+
+    private record CodecCase(DecoderType decoder, boolean multiple, Channel.ChannelType role) {}
+
+    private static List<CodecCase> codecSourcesAndRoles()
+    {
+        return Stream.of(DecoderType.P25_PHASE1, DecoderType.P25_PHASE2, DecoderType.DMR, DecoderType.NXDN)
+            .flatMap(decoder -> Stream.of(false, true).flatMap(multiple ->
+                Stream.of(Channel.ChannelType.STANDARD, Channel.ChannelType.TRAFFIC)
+                    .map(role -> new CodecCase(decoder, multiple, role)))).toList();
+    }
+
+    private static Channel codecChannel(DecoderType decoder, boolean multiple, Channel.ChannelType role,
+                                        RecorderType... selections)
+    {
+        Channel channel = channel(role, selections);
+        DecodeConfiguration configuration = switch(decoder)
+        {
+            case P25_PHASE1 -> new DecodeConfigP25Phase1();
+            case P25_PHASE2 -> new DecodeConfigP25Phase2();
+            case DMR -> new DecodeConfigDMR();
+            case NXDN -> new DecodeConfigNXDN();
+            default -> throw new IllegalArgumentException("Unsupported test decoder");
+        };
+        channel.setDecodeConfiguration(configuration);
+        if(multiple)
+        {
+            var source = new SourceConfigTunerMultipleFrequency();
+            source.setFrequencies(List.of(FREQUENCY + 12_500L, FREQUENCY));
+            source.setPreferredFrequency(FREQUENCY);
+            channel.setSourceConfiguration(source);
+        }
+        return channel;
+    }
+
+    private static MBECallSequenceRecorder codecRecorder(Module module) throws Exception
+    {
+        AsyncMbeRecorder async = assertInstanceOf(AsyncMbeRecorder.class, module);
+        var field = AsyncMbeRecorder.class.getDeclaredField("mRecorder");
+        field.setAccessible(true);
+        return (MBECallSequenceRecorder)field.get(async);
+    }
+
+    private static Class<? extends MBECallSequenceRecorder> codecRecorderClass(DecoderType decoder)
+    {
+        return switch(decoder)
+        {
+            case P25_PHASE1 -> P25P1CallSequenceRecorder.class;
+            case P25_PHASE2 -> P25P2CallSequenceRecorder.class;
+            case DMR -> DMRCallSequenceRecorder.class;
+            case NXDN -> NXDNCallSequenceRecorder.class;
+            default -> throw new IllegalArgumentException("Unsupported test decoder");
+        };
     }
 
     private UserPreferences preferences()

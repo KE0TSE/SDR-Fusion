@@ -22,6 +22,10 @@
 
 package io.github.dsheirer.audio.codec.mbe;
 
+import io.github.dsheirer.identifier.Form;
+import io.github.dsheirer.identifier.IdentifierClass;
+import io.github.dsheirer.identifier.Role;
+import io.github.dsheirer.identifier.configuration.FrequencyConfigurationIdentifier;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.message.IMessageListener;
 import io.github.dsheirer.module.Module;
@@ -154,9 +158,17 @@ public abstract class MBECallSequenceRecorder extends Module implements IMessage
             sequence.setSystem(mSystem);
             sequence.setSite(mSite);
 
+            long frequency = mChannelFrequency;
+            var identifiers = sequence.getRecordingIdentifiers();
+            if(identifiers != null && identifiers.getIdentifier(IdentifierClass.CONFIGURATION,
+                Form.CHANNEL_FREQUENCY, Role.ANY) instanceof FrequencyConfigurationIdentifier captured &&
+                captured.getValue() != null && captured.getValue() > 0L)
+            {
+                frequency = captured.getValue();
+            }
             StringBuilder sb = new StringBuilder();
             sb.append(TimestampFormat.TIMESTAMP_COMPACT.getFormatter().format(new Date(System.currentTimeMillis())));
-            sb.append("_").append(mChannelFrequency);
+            sb.append("_").append(frequency);
             sb.append("_").append(mCallNumber++);
 
             if(mCallNumber < 1)
@@ -164,9 +176,11 @@ public abstract class MBECallSequenceRecorder extends Module implements IMessage
                 mCallNumber = 1;
             }
 
-            if(optionalChannelTag != null)
+            String channelTag = optionalChannelTag;
+            if(channelTag == null && (timeslot == 1 || timeslot == 2)) channelTag = "TS" + timeslot;
+            if(channelTag != null)
             {
-                sb.append("_").append(optionalChannelTag);
+                sb.append("_").append(channelTag);
             }
 
             if(sequence.getToIdentifier() != null)

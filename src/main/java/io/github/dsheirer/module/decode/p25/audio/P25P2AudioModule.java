@@ -217,6 +217,16 @@ public class P25P2AudioModule extends AmbeAudioModule implements IdentifierUpdat
                 if(mEncryptionState.isKnown())
                 {
                     setCurrentCallEncryptionState(mEncryptionState, message.getTimestamp());
+                    if(hasAudioCodec())
+                    {
+                        long receivedTimestamp = firstVoiceFrameTimestamp(message.getTimestamp(),
+                            abstractVoiceTimeslot.getVoiceFrames().size());
+                        for(BinaryMessage frame: abstractVoiceTimeslot.getVoiceFrames())
+                        {
+                            recordReceivedVoiceFrame(frame.getBytes(), receivedTimestamp);
+                            receivedTimestamp += VOICE_FRAME_DURATION_MILLISECONDS;
+                        }
+                    }
                     if(mEncryptionState.isClear())
                     {
                         processAudio(abstractVoiceTimeslot.getVoiceFrames(), message.getTimestamp());

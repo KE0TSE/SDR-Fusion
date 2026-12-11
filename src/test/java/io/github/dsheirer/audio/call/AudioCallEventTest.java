@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import io.github.dsheirer.identifier.IdentifierCollection;
 import java.util.Set;
@@ -44,6 +45,25 @@ class AudioCallEventTest
             new AudioCallEvent(AudioCallEventType.CALL_COMPLETED, snapshot(), null, false, 1L, 1_020L));
         assertThrows(IllegalArgumentException.class, () ->
             new AudioCallEvent(AudioCallEventType.CALL_COMPLETED, snapshot(), null, false, 0L, 0L, 2L));
+    }
+
+    @Test
+    void originalRecordingMetadataSharesExistingAudioAndCompletionEvents()
+    {
+        RecordingFrameBatch frames = RecordingFrameBatch.EMPTY.append(0x1234L, 1_020L);
+        AudioCallEvent event = new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, snapshot(), new float[160],
+            false, 0x5678L, 1_020L, 0L, frames);
+        assertEquals(160, event.audioFrameSampleCount());
+        assertEquals(0x5678L, event.voiceFrameFingerprint());
+        assertEquals(0x1234L, event.recordingFrames().fingerprints().getFirst().fingerprint());
+        AudioCallEvent completed = new AudioCallEvent(AudioCallEventType.CALL_COMPLETED, snapshot(), null,
+            false, 0L, 0L, 0L, frames);
+        assertNull(completed.audioFrame());
+        assertEquals(frames, completed.recordingFrames());
+        assertThrows(IllegalArgumentException.class, () ->
+            new AudioCallEvent(AudioCallEventType.ACTIVITY, snapshot(), null, false, 0L, 0L, 0L, frames));
+        assertEquals(RecordingFrameBatch.EMPTY, new AudioCallEvent(AudioCallEventType.ACTIVITY, snapshot(), null,
+            false, 0L, 0L).recordingFrames());
     }
 
     @Test

@@ -37,8 +37,23 @@ public record CallLegSummary(CallLegId callLegId, CallLegSource source, long sta
                              P25IdentityObservation p25DestinationIdentity,
                              List<P25IdentityObservation> p25PatchMemberIdentities,
                              List<TimestampedVoiceFingerprint> voiceFrameFingerprints,
-                             Long frequencyHz, Integer timeslot, @JsonIgnore String activityCallToken)
+                             Long frequencyHz, Integer timeslot, @JsonIgnore String activityCallToken,
+                             @JsonIgnore RecordingVoiceFrames recordingVoiceFrames)
 {
+    public CallLegSummary(CallLegId callLegId, CallLegSource source, long startTimestamp, long endTimestamp,
+        VoiceCallQuality voiceCallQuality, long retainedAudioSampleCount, boolean ingressLoss,
+        boolean audioTruncated, boolean winner, CallEncryptionEvidence callEncryptionEvidence,
+        P25IdentityObservation p25SourceIdentity, P25IdentityObservation p25DestinationIdentity,
+        List<P25IdentityObservation> p25PatchMemberIdentities,
+        List<TimestampedVoiceFingerprint> voiceFrameFingerprints, Long frequencyHz, Integer timeslot,
+        String activityCallToken)
+    {
+        this(callLegId, source, startTimestamp, endTimestamp, voiceCallQuality, retainedAudioSampleCount,
+            ingressLoss, audioTruncated, winner, callEncryptionEvidence, p25SourceIdentity,
+            p25DestinationIdentity, p25PatchMemberIdentities, voiceFrameFingerprints, frequencyHz, timeslot,
+            activityCallToken, RecordingVoiceFrames.UNAVAILABLE);
+    }
+
     public CallLegSummary(CallLegId callLegId, CallLegSource source, long startTimestamp, long endTimestamp,
         VoiceCallQuality voiceCallQuality, long retainedAudioSampleCount, boolean ingressLoss,
         boolean audioTruncated, boolean winner, CallEncryptionEvidence callEncryptionEvidence,
@@ -56,7 +71,15 @@ public record CallLegSummary(CallLegId callLegId, CallLegSource source, long sta
         return new CallLegSummary(callLegId, source, startTimestamp, endTimestamp, voiceCallQuality,
             retainedAudioSampleCount, ingressLoss, audioTruncated, winner, callEncryptionEvidence,
             p25SourceIdentity, p25DestinationIdentity, p25PatchMemberIdentities, voiceFrameFingerprints,
-            frequencyHz, timeslot, token);
+            frequencyHz, timeslot, token, recordingVoiceFrames);
+    }
+
+    public CallLegSummary withRecordingVoiceFrames(RecordingVoiceFrames evidence)
+    {
+        return new CallLegSummary(callLegId, source, startTimestamp, endTimestamp, voiceCallQuality,
+            retainedAudioSampleCount, ingressLoss, audioTruncated, winner, callEncryptionEvidence,
+            p25SourceIdentity, p25DestinationIdentity, p25PatchMemberIdentities, voiceFrameFingerprints,
+            frequencyHz, timeslot, activityCallToken, evidence);
     }
 
     public CallLegSummary(CallLegId callLegId, CallLegSource source, long startTimestamp, long endTimestamp,
@@ -123,6 +146,7 @@ public record CallLegSummary(CallLegId callLegId, CallLegSource source, long sta
         p25PatchMemberIdentities = p25PatchMemberIdentities != null ?
             List.copyOf(p25PatchMemberIdentities) : List.of();
         voiceFrameFingerprints = voiceFrameFingerprints != null ? List.copyOf(voiceFrameFingerprints) : List.of();
+        recordingVoiceFrames = recordingVoiceFrames != null ? recordingVoiceFrames : RecordingVoiceFrames.UNAVAILABLE;
         frequencyHz = frequencyHz != null && frequencyHz > 0L ? frequencyHz : null;
         timeslot = timeslot != null && timeslot > 0 ? timeslot : null;
     }

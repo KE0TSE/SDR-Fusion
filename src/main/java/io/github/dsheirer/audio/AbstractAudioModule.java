@@ -35,6 +35,8 @@ import io.github.dsheirer.audio.call.IAudioCallProvider;
 import io.github.dsheirer.audio.call.MutableAudioCallBuilder;
 import io.github.dsheirer.audio.call.SiteEvidenceProcessingIncarnationEvent;
 import io.github.dsheirer.audio.call.VoiceFrameQualityObservation;
+import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
+import io.github.dsheirer.audio.call.RecordingFrameBatch;
 import io.github.dsheirer.controller.channel.ChannelConfigurationChangeNotification;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.identifier.IdentifierCollection;
@@ -73,6 +75,7 @@ public abstract class AbstractAudioModule extends Module implements IAudioCallPr
     private final int mMaxSegmentAudioSampleLength;
     private final AtomicReference<CallLegSource> mCallLegSourceTemplate;
     private volatile Listener<AudioCallEvent> mAudioCallEventListener;
+    private RecordingFrameBatch mPendingRecordingFrames = RecordingFrameBatch.EMPTY;
     protected MutableIdentifierCollection mIdentifierCollection;
     private Broadcaster<IdentifierUpdateNotification> mIdentifierUpdateNotificationBroadcaster = new Broadcaster<>();
     private AliasList mAliasList;
@@ -688,6 +691,19 @@ public abstract class AbstractAudioModule extends Module implements IAudioCallPr
         addAudio(audioBuffer, qualityObservation, timestamp, voiceFrameFingerprint, correctedVoiceFrameFingerprint, null);
     }
 
+    /** Original received-frame evidence is independent of decryption, synthesis and presentation filtering. */
+    protected final void recordReceivedVoiceFrame(byte[] receivedFrame, long timestamp)
+    {
+        recordReceivedVoiceFrame(VoiceFrameFingerprint.compute(receivedFrame), timestamp);
+    }
+
+    /** Fixed-cost observer handoff; recording evidence never creates or touches a playable audio call. */
+    protected final void recordReceivedVoiceFrame(long receivedFingerprint, long timestamp)
+    {
+        if(mAudioCallEventListener != null && mCurrentAudioCall != null && !mCurrentAudioCall.isComplete())
+            mPendingRecordingFrames = mPendingRecordingFrames.append(receivedFingerprint, timestamp);
+    }
+
     /** Analog producers pair pre-filter PCM with the same packaged audio frame after segment rollover. */
     protected void addAudioWithRawObservation(float[] audioBuffer, float[] rawAudio, long timestamp)
     {
@@ -1013,6 +1029,12 @@ public abstract class AbstractAudioModule extends Module implements IAudioCallPr
                                     long voiceFrameFingerprint, long voiceFrameTimestamp,
                                     long correctedVoiceFrameFingerprint)
     {
+        RecordingFrameBatch recordingFrames = RecordingFrameBatch.EMPTY;
+        if(eventType == AudioCallEventType.AUDIO_FRAME || eventType == AudioCallEventType.CALL_COMPLETED)
+        {
+            recordingFrames = mPendingRecordingFrames;
+            mPendingRecordingFrames = RecordingFrameBatch.EMPTY;
+        }
         Listener<AudioCallEvent> listener = mAudioCallEventListener;
 
         if(listener == null)
@@ -1025,7 +1047,8 @@ public abstract class AbstractAudioModule extends Module implements IAudioCallPr
         if(snapshot != null)
         {
             listener.receive(new AudioCallEvent(eventType, snapshot, audioFrame,
-                continuationExpected, voiceFrameFingerprint, voiceFrameTimestamp, correctedVoiceFrameFingerprint));
+                continuationExpected, voiceFrameFingerprint, voiceFrameTimestamp, correctedVoiceFrameFingerprint,
+                recordingFrames));
         }
     }
 

@@ -101,9 +101,8 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
     static final long DEFAULT_MAXIMUM_AUDIO_SAMPLES_PER_LEG = 4_800_000L;
     static final long DEFAULT_MAXIMUM_RETAINED_AUDIO_SAMPLES = 32_000_000L;
     private static final int MAXIMUM_MATCH_FINGERPRINTS_PER_LEG = 6_000;
-    // Retain exact raw-frame evidence for the full bounded PCM recording, including linked duration chunks.
-    private static final int MAXIMUM_RECORDING_FINGERPRINTS_PER_LEG =
-        (int)(DEFAULT_MAXIMUM_AUDIO_SAMPLES_PER_LEG / 160L);
+    // Recording evidence includes received frames suppressed from PCM, independently of receiver-copy matching.
+    private static final int MAXIMUM_RECORDING_FINGERPRINTS_PER_LEG = RecordingFrameBatch.MAXIMUM_FRAMES;
     private static final long MAXIMUM_SHARED_FRAME_SITE_DELTA_MILLISECONDS = 500L;
     private static final int SHARED_FRAME_DELTA_CONSISTENCY_MILLISECONDS = 100;
     private static final int SHARED_FRAME_DELTA_RADIUS_MILLISECONDS =
@@ -1347,7 +1346,8 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
                 leg.snapshot.identifierCollection() != null ?
                     leg.snapshot.identifierCollection().getToIdentifier() : null,
                 leg.voiceFrameFingerprints, frequency(leg.snapshot.identifierCollection()),
-                positiveTimeslot(leg.snapshot.timeslot())).withActivityCallToken(leg.snapshot.activityCallToken())).toList();
+                positiveTimeslot(leg.snapshot.timeslot())).withActivityCallToken(leg.snapshot.activityCallToken())
+                .withRecordingVoiceFrames(leg.recordingVoiceFrames)).toList();
 
         return new CompletedAudioCall(new LogicalCallId(mCoordinatorId, mNextLogicalCallSequence++),
             resolvedSnapshot, winner.audioBuffers, policy, summaries, winnerSnapshot, null);
@@ -1569,7 +1569,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
         CompletedReceiverLeg projection = new CompletedReceiverLeg(snapshot, List.of(), List.of(), List.of(),
             start, end, 0, quality, leg.audioSampleCount, leg.ingressLoss, leg.audioTruncated,
             destinationIdentity(snapshot), sourceIdentity(snapshot), snapshot != null ?
-                snapshot.callEncryptionEvidence() : null);
+                snapshot.callEncryptionEvidence() : null, RecordingVoiceFrames.UNAVAILABLE);
         return diagnosticLeg(projection, qualityBaselineFrames(projection), false, CallFilteringSettings.DISABLED);
     }
 
@@ -2530,6 +2530,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
         private final List<float[]> audioBuffers = new ArrayList<>();
         private final List<TimestampedVoiceFingerprint> voiceFrameFingerprints = new ArrayList<>();
         private final List<TimestampedVoiceFingerprint> correctedVoiceFrameFingerprints = new ArrayList<>();
+        private final List<TimestampedVoiceFingerprint> recordingVoiceFrameFingerprints = new ArrayList<>();
         private AudioCallSnapshot latestSnapshot;
         private PreliminaryLegScope preliminaryScope = PreliminaryLegScope.INELIGIBLE;
         private long startTimestamp = Long.MAX_VALUE;
@@ -2538,6 +2539,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
         private long audioSampleCount;
         private boolean ingressLoss;
         private boolean audioTruncated;
+        private boolean recordingEvidenceIncomplete;
         private boolean awaitedLegRefreshRequired = true;
 
         private ReceiverLeg(CallLegId callLegId, AudioCallSnapshot snapshot)
@@ -2551,6 +2553,16 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
             AudioCallSnapshot snapshot = event.snapshot();
             updateSnapshot(snapshot);
             ingressLoss |= lostIngress;
+            RecordingFrameBatch recordingFrames = event.recordingFrames();
+            if(!recordingFrames.complete()) recordingEvidenceIncomplete = true;
+            int availableRecordingFrames = MAXIMUM_RECORDING_FINGERPRINTS_PER_LEG - recordingVoiceFrameFingerprints.size();
+            if(recordingFrames.size() > availableRecordingFrames) recordingEvidenceIncomplete = true;
+            if(recordingFrames.size() > 0 && availableRecordingFrames > 0)
+            {
+                List<TimestampedVoiceFingerprint> frames = recordingFrames.fingerprints();
+                recordingVoiceFrameFingerprints.addAll(frames.subList(0,
+                    Math.min(frames.size(), availableRecordingFrames)));
+            }
             float[] frame = event.audioFrameView();
 
             if(frame == null)
@@ -2567,7 +2579,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
             audioBuffers.add(frame);
             audioSampleCount += frame.length;
 
-            if(voiceFrameFingerprints.size() < MAXIMUM_RECORDING_FINGERPRINTS_PER_LEG &&
+            if(voiceFrameFingerprints.size() < MAXIMUM_MATCH_FINGERPRINTS_PER_LEG &&
                 event.voiceFrameFingerprint() != 0L && event.voiceFrameTimestamp() > 0L)
             {
                 voiceFrameFingerprints.add(new TimestampedVoiceFingerprint(event.voiceFrameFingerprint(),
@@ -2663,6 +2675,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
             audioBuffers.clear();
             voiceFrameFingerprints.clear();
             correctedVoiceFrameFingerprints.clear();
+            recordingVoiceFrameFingerprints.clear();
             chunkSnapshots.clear();
             audioSampleCount = 0L;
             return discardedSamples;
@@ -2686,7 +2699,9 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
                 List.copyOf(voiceFrameFingerprints), List.copyOf(correctedVoiceFrameFingerprints), start, end, bursts,
                 quality, audioSampleCount, ingressLoss, audioTruncated,
                 destinationIdentity(latestSnapshot), sourceIdentity(latestSnapshot),
-                latestSnapshot.callEncryptionEvidence());
+                latestSnapshot.callEncryptionEvidence(), new RecordingVoiceFrames(recordingVoiceFrameFingerprints,
+                    !recordingEvidenceIncomplete &&
+                        audioSampleCount <= recordingVoiceFrameFingerprints.size() * 160L));
         }
     }
 
@@ -2696,6 +2711,7 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
         private List<float[]> audioBuffers;
         private final List<TimestampedVoiceFingerprint> voiceFrameFingerprints;
         private final List<TimestampedVoiceFingerprint> correctedVoiceFrameFingerprints;
+        private final RecordingVoiceFrames recordingVoiceFrames;
         private final long startTimestamp;
         private final long endTimestamp;
         private final int burstCount;
@@ -2716,12 +2732,14 @@ public class AudioCallCoordinator implements Listener<AudioCallEvent>
                                      long startTimestamp, long endTimestamp, int burstCount,
                                      VoiceCallQuality quality, long audioSampleCount, boolean ingressLoss,
                                      boolean audioTruncated, DestinationIdentity destinationIdentity,
-                                     SourceIdentity sourceIdentity, CallEncryptionEvidence encryptionEvidence)
+                                     SourceIdentity sourceIdentity, CallEncryptionEvidence encryptionEvidence,
+                                     RecordingVoiceFrames recordingVoiceFrames)
         {
             this.snapshot = snapshot;
             this.audioBuffers = audioBuffers;
             this.voiceFrameFingerprints = voiceFrameFingerprints;
             this.correctedVoiceFrameFingerprints = correctedVoiceFrameFingerprints;
+            this.recordingVoiceFrames = recordingVoiceFrames;
             this.startTimestamp = startTimestamp;
             this.endTimestamp = endTimestamp;
             this.burstCount = burstCount;

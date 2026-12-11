@@ -8,6 +8,9 @@ import io.github.dsheirer.alias.AliasListDefinition;
 import io.github.dsheirer.alias.AliasListFamily;
 import io.github.dsheirer.alias.id.talkgroup.Talkgroup;
 import io.github.dsheirer.identifier.Identifier;
+import io.github.dsheirer.identifier.IdentifierCollection;
+import io.github.dsheirer.identifier.IdentifierUpdateNotification;
+import io.github.dsheirer.identifier.configuration.FrequencyConfigurationIdentifier;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.preference.UserPreferences;
 import io.github.dsheirer.preference.directory.DirectoryPreference;
@@ -231,6 +234,86 @@ class AsyncMbeRecorderTest
         assertEquals(directory.resolve("name.with.dots.mbe"),
             MbeRecordingFiles.companionPath(directory.resolve("name.with.dots.mp3")));
         try(var paths = Files.list(directory)) { assertEquals(2, paths.count()); }
+    }
+
+    @Test void standaloneTimeslotNamesAreSharedByDmrAndP25AndNeverDuplicateExplicitTags() throws Exception
+    {
+        var recorder = new ReferenceRecorder();
+        int callNumber = 0;
+        for(String protocol: List.of("DMR", "APCO25-PHASE2"))
+        {
+            for(int timeslot = 0; timeslot <= 2; timeslot++)
+            {
+                for(boolean explicitTag: timeslot == 0 ? List.of(false) : List.of(false, true))
+                {
+                    var sequence = new MBECallSequence(protocol);
+                    sequence.setToIdentifier("123");
+                    sequence.setFromIdentifier("456");
+                    for(int frame = 0; frame < 5; frame++)
+                        sequence.addVoiceFrame(1_000 + frame * 20L, "00".repeat(9));
+                    if(explicitTag) recorder.writeCallSequence(sequence, "TS" + timeslot);
+                    else recorder.writeCallSequence(sequence, null, timeslot);
+
+                    String suffix = "_851000000_" + ++callNumber +
+                        (timeslot > 0 ? "_TS" + timeslot : "") + "_123_456.mbe";
+                    try(var files = Files.list(directory))
+                    {
+                        Path saved = files.filter(path -> path.getFileName().toString().endsWith(suffix))
+                            .findFirst().orElseThrow();
+                        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(saved.toFile());
+                        assertEquals(protocol, json.path("protocol").asText());
+                        assertEquals(5, json.path("frames").size());
+                    }
+                }
+            }
+        }
+        try(var files = Files.list(directory)) { assertEquals(10, files.count()); }
+    }
+
+    @Test void standaloneFrequencyUsesTheFrozenCaptureBeforeAndAfterSourceRotation() throws Exception
+    {
+        var async = new AsyncMbeRecorder(new ReferenceRecorder(), null, true);
+        long oldFrequency = 852_000_000L, newFrequency = 853_000_000L;
+        async.start();
+        try
+        {
+            async.getIdentifierUpdateListener().receive(new IdentifierUpdateNotification(
+                FrequencyConfigurationIdentifier.create(oldFrequency), IdentifierUpdateNotification.Operation.SILENT_ADD, 0));
+            async.getMessageListener().receive(new Message(1));
+            async.getIdentifierUpdateListener().receive(new IdentifierUpdateNotification(
+                FrequencyConfigurationIdentifier.create(newFrequency), IdentifierUpdateNotification.Operation.SILENT_ADD, 0));
+            async.getMessageListener().receive(new Message(2)); // Flush the old capture after the source has rotated.
+            async.getMessageListener().receive(new Message(1));
+        }
+        finally { async.stop(); }
+        async.completion().get(3, TimeUnit.SECONDS);
+
+        try(var files = Files.list(directory))
+        {
+            var names = files.map(path -> path.getFileName().toString()).toList();
+            assertEquals(2, names.size());
+            assertTrue(names.stream().anyMatch(name -> name.endsWith("_" + oldFrequency + "_1.mbe")));
+            assertTrue(names.stream().anyMatch(name -> name.endsWith("_" + newFrequency + "_2.mbe")));
+        }
+    }
+
+    @Test void standaloneFrequencyFallsBackToTheConfiguredSourceWhenCaptureHasNoUsableFrequency() throws Exception
+    {
+        var recorder = new ReferenceRecorder();
+        for(Long frequency: new Long[]{null, 0L, -1L})
+        {
+            var sequence = new MBECallSequence("APCO25-PHASE1");
+            if(frequency != null) sequence.setRecordingIdentifiers(new IdentifierCollection(
+                List.of(FrequencyConfigurationIdentifier.create(frequency))));
+            for(int frame = 0; frame < 5; frame++) sequence.addVoiceFrame(1_000 + frame * 20L, "00".repeat(18));
+            recorder.writeCallSequence(sequence);
+        }
+        try(var files = Files.list(directory))
+        {
+            var names = files.map(path -> path.getFileName().toString()).toList();
+            assertEquals(3, names.size());
+            assertTrue(names.stream().allMatch(name -> name.contains("_851000000_")));
+        }
     }
 
     @Test void blockedDiskAndSaturatedQueueNeverRunAssemblyOrWritingOnProducer() throws Exception

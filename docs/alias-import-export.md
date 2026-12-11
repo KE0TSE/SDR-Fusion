@@ -33,7 +33,9 @@ choice. Transcription follows the destination alias; a source-radio alias does n
 
 Codec recording works independently of audio recording, using the existing `.mbe` format for P25 Phase 1,
 P25 Phase 2, DMR and NXDN. A verified complete match to saved audio places the codec file beside that audio
-with the same basename. Other codec files keep their usual names in the configured Classic recording directory.
+with the same basename. All four protocols match the original received frames, so decryption and audio filtering
+do not change recording identity. Missing, truncated or ambiguous captures keep standalone names in the configured
+Classic recording directory.
 See the [MBE recording guide](mbe-call-sequence-recording-format.md#paired-recordings) for pairing and cleanup behavior.
 Channel-wide MBE recording selects calls independently of alias settings. Codec files keep their own lifetime;
 managed-audio cleanup leaves them in place.

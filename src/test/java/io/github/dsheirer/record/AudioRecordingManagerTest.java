@@ -37,6 +37,7 @@ import io.github.dsheirer.audio.call.CallLegId;
 import io.github.dsheirer.audio.call.CallLegSource;
 import io.github.dsheirer.audio.call.CallLegSummary;
 import io.github.dsheirer.audio.call.LogicalCallId;
+import io.github.dsheirer.audio.call.RecordingVoiceFrames;
 import io.github.dsheirer.audio.call.SourceCallReference;
 import io.github.dsheirer.audio.call.TimestampedVoiceFingerprint;
 import io.github.dsheirer.audio.call.VoiceCallQuality;
@@ -1252,7 +1253,8 @@ class AudioRecordingManagerTest
         long samples = frames.getVoiceFrames().size() * 160L;
         var summary = new CallLegSummary(leg, CallLegSource.UNKNOWN, 1_000, 2_000, VoiceCallQuality.EMPTY,
             samples, false, false, true, null, (io.github.dsheirer.identifier.Identifier<?>)null, null,
-            fingerprints).withActivityCallToken(token);
+            fingerprints).withActivityCallToken(token)
+            .withRecordingVoiceFrames(new RecordingVoiceFrames(fingerprints, true));
         return new CompletedAudioCall(new LogicalCallId(1, 1), snapshot, List.of(new float[(int)samples]), null,
             List.of(summary), snapshot, null);
     }

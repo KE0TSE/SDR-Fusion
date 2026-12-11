@@ -2168,16 +2168,20 @@ class AudioCallCoordinatorTest
                 9_001, 61_001, 121_061, GOOD_QUALITY, true, Set.of());
             List<Long> firstFrames = fingerprintRange(1_000, 3_000);
             List<Long> secondFrames = fingerprintRange(4_000, 3_003);
-            emitChunk(coordinator, first, firstFrames, true);
-            emitChunk(coordinator, second, secondFrames, false);
+            emitChunkWithRecordingEvidence(coordinator, first, firstFrames, true);
+            emitChunkWithRecordingEvidence(coordinator, second, secondFrames, false);
 
             await(() -> resolved.size() == 1);
             CompletedAudioCall call = resolved.getFirst();
             CallLegSummary winner = call.callLegSummaries().getFirst();
             List<Long> expected = new ArrayList<>(firstFrames);
             expected.addAll(secondFrames);
-            assertEquals(expected, winner.voiceFrameFingerprints().stream()
+            assertEquals(expected, winner.recordingVoiceFrames().fingerprints().stream()
                 .map(TimestampedVoiceFingerprint::fingerprint).toList());
+            assertTrue(winner.recordingVoiceFrames().complete());
+            assertEquals(expected.subList(0, 6_000), winner.voiceFrameFingerprints().stream()
+                .map(TimestampedVoiceFingerprint::fingerprint).toList(),
+                "receiver-copy matching keeps its established separate history budget");
             assertEquals(6_003L * 160L, winner.retainedAudioSampleCount());
             assertEquals(6_003, call.audioBuffers().size());
             assertFalse(winner.ingressLoss());
@@ -2187,6 +2191,81 @@ class AudioCallCoordinatorTest
         finally
         {
             coordinator.dispose();
+        }
+    }
+
+    @Test
+    void originalRecordingFramesIncludeFilteredAudioWithoutReplacingContentEvidence() throws Exception
+    {
+        List<CompletedAudioCall> resolved = new CopyOnWriteArrayList<>();
+        AudioCallCoordinator coordinator = coordinator(resolved, null, null, null);
+        Leg source = leg(841, aliasList(841), null, 0, 0, 0, 9801, 1_000, 2_000,
+            GOOD_QUALITY, true, Set.of());
+        try
+        {
+            AudioCallSnapshot active = snapshot(source, false);
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_CREATED, active, null, false, 0L, 0L));
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, active, new float[160],
+                false, 101L, 1_020L, 201L,
+                RecordingFrameBatch.EMPTY.append(11L, 1_000L).append(12L, 1_020L).append(13L, 1_040L)));
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, active, new float[160],
+                false, 102L, 1_040L, 202L, RecordingFrameBatch.EMPTY.append(14L, 1_060L)));
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_COMPLETED,
+                snapshot(source, true), null, false, 0L, 0L, 0L, RecordingFrameBatch.EMPTY.append(15L, 1_080L)));
+
+            await(() -> resolved.size() == 1);
+            CompletedAudioCall call = resolved.getFirst();
+            CallLegSummary winner = call.callLegSummaries().getFirst();
+            assertEquals(2, call.audioBuffers().size());
+            assertEquals(320L, winner.retainedAudioSampleCount());
+            assertEquals(List.of(101L, 102L), winner.voiceFrameFingerprints().stream()
+                .map(TimestampedVoiceFingerprint::fingerprint).toList());
+            assertEquals(List.of(11L, 12L, 13L, 14L, 15L), winner.recordingVoiceFrames().fingerprints().stream()
+                .map(TimestampedVoiceFingerprint::fingerprint).toList());
+            assertTrue(winner.recordingVoiceFrames().complete());
+            assertFalse(winner.audioTruncated());
+        }
+        finally
+        {
+            coordinator.dispose();
+        }
+    }
+
+    @Test
+    void missingOrBoundedRecordingEvidenceCannotClaimCompleteCoverage() throws Exception
+    {
+        for(int frameCount: List.of(0, 1, 30_001))
+        {
+            List<CompletedAudioCall> resolved = new CopyOnWriteArrayList<>();
+            AudioCallCoordinator.ResolverConfiguration configuration = new AudioCallCoordinator.ResolverConfiguration(
+                65_536, 512, 25, 150, 8, 8, 2_000_000, 4_000_000);
+            AudioCallCoordinator coordinator = new AudioCallCoordinator(resolved::add, null, null, null, configuration);
+            Leg source = leg(842 + frameCount, aliasList(842), null, 0, 0, 0, 9802, 1_000, 2_000,
+                GOOD_QUALITY, true, Set.of());
+            try
+            {
+                AudioCallSnapshot active = snapshot(source, false);
+                coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_CREATED, active, null, false, 0L, 0L));
+                RecordingFrameBatch recording = RecordingFrameBatch.EMPTY;
+                for(int index = 0; index < frameCount; index++) recording = recording.append(index + 1L, 1_020L);
+                if(frameCount == 1) recording = recording.append(0L, 1_020L);
+                coordinator.receive(new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, active, new float[160],
+                    false, 101L, 1_020L, 0L, recording));
+                coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_COMPLETED,
+                    snapshot(source, true), null, false, 0L, 0L));
+                await(() -> resolved.size() == 1);
+                CallLegSummary winner = resolved.getFirst().callLegSummaries().getFirst();
+                assertFalse(winner.recordingVoiceFrames().complete(), "recording evidence count " + frameCount);
+                assertEquals(Math.min(frameCount, 30_000), winner.recordingVoiceFrames().fingerprints().size());
+                assertFalse(winner.ingressLoss());
+                assertFalse(winner.audioTruncated(), "recording evidence limits cannot change PCM admission");
+                assertEquals(160L, winner.retainedAudioSampleCount());
+                assertEquals(0L, coordinator.getQueueStatus().droppedIngress());
+            }
+            finally
+            {
+                coordinator.dispose();
+            }
         }
     }
 
@@ -2287,6 +2366,78 @@ class AudioCallCoordinatorTest
             assertTrue(elapsedMs < 1_000L, "Bounded offers must return while the observer is blocked");
             assertNotEquals(receiverThread, consumerThread.get());
             assertTrue(coordinator.getQueueStatus().droppedIngress() > 0L);
+        }
+        finally
+        {
+            releaseConsumer.countDown();
+            coordinator.dispose();
+        }
+    }
+
+    @Test
+    void recordingBatchesSharePcmSlotsAndCompletionCarriesFilteredFrames() throws Exception
+    {
+        CountDownLatch consumerEntered = new CountDownLatch(1);
+        CountDownLatch releaseConsumer = new CountDownLatch(1);
+        List<CompletedAudioCall> resolved = new CopyOnWriteArrayList<>();
+        AudioCallCoordinator.ResolverConfiguration configuration = new AudioCallCoordinator.ResolverConfiguration(
+            8, 2, 0, 0, 8, 8, 100_000, 200_000);
+        AudioCallCoordinator coordinator = new AudioCallCoordinator(call -> {
+            if(consumerEntered.getCount() > 0)
+            {
+                consumerEntered.countDown();
+                try { releaseConsumer.await(2, TimeUnit.SECONDS); }
+                catch(InterruptedException _) { Thread.currentThread().interrupt(); }
+            }
+            resolved.add(call);
+        }, null, null, null, configuration);
+
+        try
+        {
+            AliasList aliases = aliasList(843);
+            Leg seed = leg(590, aliases, null, 0, 0, 0, 10_130, 1_000, 2_000,
+                GOOD_QUALITY, true, Set.of());
+            emitLeg(coordinator, seed, fingerprints(290));
+            assertTrue(consumerEntered.await(1, TimeUnit.SECONDS));
+            Leg target = leg(591, aliases, null, 0, 0, 0, 10_131, 3_000, 4_000,
+                GOOD_QUALITY, true, Set.of());
+            AudioCallSnapshot active = snapshot(target, false);
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_CREATED, active, null, false, 0L, 0L));
+            float[] pcm = new float[160];
+            pcm[0] = 0.25f;
+            RecordingFrameBatch recording = RecordingFrameBatch.EMPTY;
+            for(int index = 0; index < 5; index++) recording = recording.append(index + 1L, 3_020L + index);
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, active, pcm,
+                false, 11L, 3_020L, 0L, recording));
+            for(int index = 0; index < 5; index++)
+                coordinator.receive(new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, active, new float[160],
+                    false, index + 31L, 3_040L + index));
+
+            // Six PCM events consume six ordinary slots. Their batches need no competing queue slots; the
+            // existing terminal event carries the two trailing frames that audio filtering suppressed.
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_COMPLETED,
+                snapshot(target, true), null, false, 0L, 0L, 0L,
+                RecordingFrameBatch.EMPTY.append(6L, 3_160L).append(7L, 3_180L)));
+            assertFalse(target.callLegId().isIngressCompromised());
+            assertEquals(CallLegId.from(target.callId()), target.callLegId(), "evidence loss cannot change identity");
+            assertEquals(8, coordinator.getQueueStatus().ingressDepth());
+            assertEquals(0L, coordinator.getQueueStatus().abortedCalls());
+            assertEquals(0L, coordinator.getQueueStatus().droppedLifecycle());
+            assertEquals(0L, coordinator.getQueueStatus().droppedIngress());
+
+            releaseConsumer.countDown();
+            await(() -> resolved.size() == 2);
+            CompletedAudioCall call = resolved.stream()
+                .filter(value -> target.callId().equals(value.snapshot().callId())).findFirst().orElseThrow();
+            assertEquals(6, call.audioBuffers().size());
+            assertEquals(0.25f, call.audioBuffers().getFirst()[0]);
+            CallLegSummary winner = call.callLegSummaries().getFirst();
+            assertTrue(winner.recordingVoiceFrames().complete());
+            assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L), winner.recordingVoiceFrames().fingerprints().stream()
+                .map(TimestampedVoiceFingerprint::fingerprint).toList());
+            assertEquals(960L, winner.retainedAudioSampleCount());
+            assertFalse(winner.ingressLoss());
+            assertFalse(winner.audioTruncated());
         }
         finally
         {
@@ -3366,6 +3517,22 @@ class AudioCallCoordinatorTest
                 fingerprint, leg.start() + index * 20L));
         }
 
+        coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_COMPLETED, snapshot(leg, true), null,
+            continuationExpected, 0L, 0L));
+    }
+
+    private static void emitChunkWithRecordingEvidence(AudioCallCoordinator coordinator, Leg leg,
+                                                       List<Long> fingerprints, boolean continuationExpected)
+    {
+        AudioCallSnapshot active = snapshot(leg, false);
+        coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_CREATED, active, null, false, 0L, 0L));
+        for(int index = 0; index < fingerprints.size(); index++)
+        {
+            long fingerprint = fingerprints.get(index);
+            long timestamp = leg.start() + index * 20L;
+            coordinator.receive(new AudioCallEvent(AudioCallEventType.AUDIO_FRAME, active, new float[160],
+                false, fingerprint, timestamp, 0L, RecordingFrameBatch.EMPTY.append(fingerprint, timestamp)));
+        }
         coordinator.receive(new AudioCallEvent(AudioCallEventType.CALL_COMPLETED, snapshot(leg, true), null,
             continuationExpected, 0L, 0L));
     }

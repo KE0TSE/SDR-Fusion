@@ -41,19 +41,20 @@ For example, `call.mp3` and `call.mbe` in the same folder are a verified pair. V
 actual name, including Classic custom folders and collision suffixes, and uses that basename for the codec file. Managed audio
 keeps its existing directory layout. Existing recordings are not renamed.
 
-Pairing requires the exact source call, timeslot, and complete ordered voice frames that produced the saved audio.
-VCE can combine consecutive codec chunks when together they match that audio. It does not pair a different receiver
-leg or guess from timestamps, frequency, radio IDs, or talkgroup IDs. The raw codec JSON and format version remain
-unchanged.
+P25 Phase 1, P25 Phase 2, DMR and NXDN use the same pairing rule: the exact source call, timeslot, and complete
+ordered record of the original received voice frames must match. This recording evidence is kept separately from
+playable audio and the evidence used to compare receiver copies. Decryption does not change it, and P25 Phase 2
+tone/artifact filtering can omit sound without losing the corresponding received-frame evidence.
+
+VCE can combine consecutive codec chunks when together they match that recording evidence. It uses the receiver
+leg selected for the saved audio and does not guess from timestamps, frequency, radio IDs, or talkgroup IDs. The
+raw codec JSON, recording catalog, calls API and format versions remain unchanged; the additional evidence stays
+internal.
 
 After capture finishes, VCE may wait up to five seconds for the corresponding audio recording before publishing an
-unpaired codec file. Codec-only recording remains available. Missing or incomplete captures, uncertain call references,
-or audio that is unavailable or finishes too late can leave a codec file with its usual standalone name. A standalone
-filename is intentional when VCE cannot prove a complete match.
-
-For P25 calls decoded from encrypted transmissions, the codec file currently keeps its standalone name. Audio pairing
-uses decrypted voice frames, while MBE retains the encrypted frames received over the air, so their frame evidence
-does not match.
+unpaired codec file. Codec-only recording remains available. Missing, truncated or incomplete captures, uncertain
+call references, ambiguous matches, or audio that is unavailable or finishes too late can leave a codec file with its
+usual standalone name. A standalone filename is intentional when VCE cannot prove a complete match.
 
 Deleting or pruning managed audio leaves its paired `.mbe` file in place. Codec files keep their independent lifetime
 and need their own cleanup. This feature adds no download endpoint, catalog field, or calls-feed field.
@@ -70,6 +71,9 @@ For a standalone codec file, when an exact source-call reference is available fo
 recording ID. Several recorded pieces can share a source-call reference. Unknown provenance, or a sequence that
 crosses different call references, keeps the previous filename without this suffix. The suffix alone does not establish
 a one-to-one audio match. No call reference is added to the JSON.
+
+Standalone DMR and P25 Phase 2 filenames include `TS1` or `TS2` when a timeslot is known. Recordings without a
+timeslot omit that tag. Paired codec files inherit the audio basename, including any tags chosen for that audio file.
 
 ## Format Principles
 
@@ -493,7 +497,8 @@ extension. A standalone codec file uses this general form:
 yyyyMMdd_HHmmss_<frequency-hz>_<call-number>[_<channel-tag>][_<to>][_<from>][_encrypted][_call-<UUID>].mbe
 ```
 
-DMR keeps independent call state per timeslot. P25 Phase 2 normally adds `TS1` or `TS2` as the channel tag.
+DMR and P25 Phase 2 keep independent call state per timeslot. Their standalone filenames include `TS1` or `TS2`
+when the timeslot is known. Older DMR filenames may omit this tag.
 Use a shared basename in the same folder to join a verified audio/codec pair. Use the JSON content as the authoritative
 source for protocol and call metadata; do not infer an audio match from a standalone filename's timestamp or IDs.
 

@@ -292,7 +292,7 @@ class P25P2AudioModuleTest
 
     private void checkAmbeFingerprints(boolean encrypted) throws Exception
     {
-        IAudioCodec codec = new TestAudioCodec();
+        IAudioCodec codec = new TestAudioCodec(true, List.of());
         P25P2AudioModule module = new P25P2AudioModule(new UserPreferences(), TIMESLOT,
             AliasList.empty("timing"))
         {
@@ -327,9 +327,16 @@ class P25P2AudioModuleTest
             {
                 Field decryptor = P25P2AudioModule.class.getDeclaredField("mVoiceFrameDecryptor");
                 decryptor.setAccessible(true);
-                decryptor.set(module, new FingerprintTestDecryptor(9));
+                decryptor.set(module, new FingerprintTestDecryptor(9, true));
             }
-            module.receive(voiceTimeslot(1_060L));
+            var voice = voiceTimeslot(1_060L);
+            List<Long> receivedFingerprints = voice.getVoiceFrames().stream()
+                .map(frame -> VoiceFrameFingerprint.compute(frame.getBytes())).toList();
+            int beforeVoice = events.size();
+            module.receive(voice);
+            assertEquals(List.of(AudioCallEventType.ACTIVITY, AudioCallEventType.AUDIO_FRAME,
+                AudioCallEventType.AUDIO_FRAME), events.subList(beforeVoice, events.size()).stream()
+                .map(AudioCallEvent::eventType).toList(), "Recording identity adds no observer queue events");
             List<Long> timestamps = events.stream()
                 .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME)
                 .map(AudioCallEvent::voiceFrameTimestamp).toList();
@@ -342,11 +349,109 @@ class P25P2AudioModuleTest
             byte[] expected = new byte[9];
             if(encrypted) expected[0] = (byte)0x80;
             assertEquals(VoiceFrameFingerprint.compute(expected), frames.getFirst().voiceFrameFingerprint());
+            var recording = events.stream().flatMap(event -> event.recordingFrames().fingerprints().stream()).toList();
+            assertEquals(receivedFingerprints,
+                recording.stream().map(frame -> frame.fingerprint()).toList());
+            assertEquals(timestamps, recording.stream().map(frame -> frame.carrierTimestamp()).toList());
+            assertTrue(events.stream().filter(event -> !event.recordingFrames().fingerprints().isEmpty())
+                .allMatch(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME));
+            if(encrypted)
+                assertNotEquals(recording.getFirst().fingerprint(), frames.getFirst().voiceFrameFingerprint());
         }
         finally
         {
             module.dispose();
         }
+    }
+
+    @Test
+    void recordingIdentityIncludesToneFramesSuppressedFromPlayableAudio()
+    {
+        IAudioCodec codec = new TestAudioCodec(true,
+            List.of(Map.of("DTMF", "1"), Map.of("DTMF", "1"), Map.of(), Map.of(),
+                Map.of("DTMF", "2"), Map.of("DTMF", "2")));
+        List<AudioCallEvent> events = new ArrayList<>();
+        P25P2AudioModule module = recordingModule(codec, events);
+        try
+        {
+            module.receive(pushToTalk(1_000L));
+            var first = voiceTimeslot(1_060L, 1);
+            var second = voiceTimeslot(1_100L, 3);
+            var trailing = voiceTimeslot(1_140L, 5);
+            List<Long> received = new ArrayList<>();
+            for(var message: List.of(first, second, trailing))
+                for(var frame: message.getVoiceFrames()) received.add(VoiceFrameFingerprint.compute(frame.getBytes()));
+            int beforeLeading = events.size();
+            module.receive(first);
+            assertEquals(List.of(AudioCallEventType.ACTIVITY), events.subList(beforeLeading, events.size()).stream()
+                .map(AudioCallEvent::eventType).toList(), "Suppressed evidence waits for an existing audio event");
+            assertFalse(events.stream().anyMatch(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME));
+            module.receive(second);
+            int beforeTrailing = events.size();
+            module.receive(trailing);
+            assertEquals(List.of(AudioCallEventType.ACTIVITY), events.subList(beforeTrailing, events.size()).stream()
+                .map(AudioCallEvent::eventType).toList(), "Trailing evidence waits for the existing completion event");
+            module.receive(endPushToTalk(1_160L));
+
+            var recording = events.stream().flatMap(event -> event.recordingFrames().fingerprints().stream()).toList();
+            List<AudioCallEvent> audio = events.stream()
+                .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME).toList();
+            assertEquals(received, recording.stream().map(frame -> frame.fingerprint()).toList());
+            assertEquals(List.of(1_040L, 1_060L, 1_080L, 1_100L, 1_120L, 1_140L),
+                recording.stream().map(frame -> frame.carrierTimestamp()).toList());
+            assertEquals(List.of(1_080L, 1_100L), audio.stream().map(AudioCallEvent::voiceFrameTimestamp).toList());
+            assertTrue(audio.stream().allMatch(event -> event.audioFrame().length == 160));
+            assertEquals(received.subList(2, 4), audio.stream().map(AudioCallEvent::voiceFrameFingerprint).toList());
+            assertEquals(1, events.stream().filter(event -> event.eventType() == AudioCallEventType.CALL_COMPLETED).count());
+            var completion = events.stream().filter(event -> event.eventType() == AudioCallEventType.CALL_COMPLETED)
+                .findFirst().orElseThrow();
+            assertEquals(received.subList(4, 6), completion.recordingFrames().fingerprints().stream()
+                .map(frame -> frame.fingerprint()).toList());
+            assertTrue(events.stream().filter(event -> !event.recordingFrames().fingerprints().isEmpty())
+                .allMatch(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME ||
+                    event.eventType() == AudioCallEventType.CALL_COMPLETED));
+        }
+        finally
+        {
+            module.dispose();
+        }
+    }
+
+    @Test
+    void pendingTimeslotsPublishRecordingIdentityOnlyOnceWhenEncryptionStateBecomesKnown()
+    {
+        List<AudioCallEvent> events = new ArrayList<>();
+        P25P2AudioModule module = recordingModule(new TestAudioCodec(), events);
+        try
+        {
+            module.receive(voiceTimeslot(1_060L, 1));
+            assertTrue(events.stream().allMatch(event -> event.recordingFrames().fingerprints().isEmpty()));
+            CorrectedBinaryMessage bits = new CorrectedBinaryMessage(96);
+            bits.setInt(0x80, IntField.length8(0));
+            module.receive(new EncryptionSynchronizationSequence(bits, TIMESLOT, 1_100L));
+            module.receive(voiceTimeslot(1_140L, 3));
+            module.receive(endPushToTalk(1_160L));
+
+            assertEquals(List.of(1_040L, 1_060L, 1_120L, 1_140L), events.stream()
+                .flatMap(event -> event.recordingFrames().fingerprints().stream())
+                .map(frame -> frame.carrierTimestamp()).toList());
+            assertEquals(4, events.stream().filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME).count());
+        }
+        finally
+        {
+            module.dispose();
+        }
+    }
+
+    private static P25P2AudioModule recordingModule(IAudioCodec codec, List<AudioCallEvent> events)
+    {
+        P25P2AudioModule module = new P25P2AudioModule(new UserPreferences(), TIMESLOT, AliasList.empty("recording"))
+        {
+            @Override protected boolean hasAudioCodec() { return true; }
+            @Override public IAudioCodec getAudioCodec() { return codec; }
+        };
+        module.setAudioCallEventListener(events::add);
+        return module;
     }
 
     @Test
@@ -1161,6 +1266,21 @@ class P25P2AudioModuleTest
         return new Voice2Timeslot(new CorrectedBinaryMessage(320), new BinaryMessage(320), TIMESLOT, timestamp);
     }
 
+    private static Voice2Timeslot voiceTimeslot(long timestamp, int firstFrameBit)
+    {
+        List<BinaryMessage> frames = new ArrayList<>();
+        for(int bit = firstFrameBit; bit < firstFrameBit + 2; bit++)
+        {
+            BinaryMessage frame = new BinaryMessage(72);
+            frame.set(bit);
+            frames.add(frame);
+        }
+        return new Voice2Timeslot(new CorrectedBinaryMessage(320), new BinaryMessage(320), TIMESLOT, timestamp)
+        {
+            @Override public List<BinaryMessage> getVoiceFrames() { return frames; }
+        };
+    }
+
     private static MacMessage pushToTalk(long timestamp)
     {
         CorrectedBinaryMessage bits = messageBits(1);
@@ -1228,6 +1348,21 @@ class P25P2AudioModuleTest
 
     private static final class TestAudioCodec implements IAudioCodec
     {
+        private final boolean mMutateFrames;
+        private final List<Map<String,String>> mMetadata;
+        private int mDecodedFrames;
+
+        private TestAudioCodec()
+        {
+            this(false, List.of());
+        }
+
+        private TestAudioCodec(boolean mutateFrames, List<Map<String,String>> metadata)
+        {
+            mMutateFrames = mutateFrames;
+            mMetadata = List.copyOf(metadata);
+        }
+
         @Override
         public String getCodecName()
         {
@@ -1243,6 +1378,9 @@ class P25P2AudioModuleTest
         @Override
         public IAudioWithMetadata getAudioWithMetadata(byte[] frame)
         {
+            Map<String,String> metadata = mDecodedFrames < mMetadata.size() ? mMetadata.get(mDecodedFrames) : Map.of();
+            mDecodedFrames++;
+            if(mMutateFrames) java.util.Arrays.fill(frame, (byte)0x33);
             return new IAudioWithMetadata()
             {
                 @Override
@@ -1254,13 +1392,13 @@ class P25P2AudioModuleTest
                 @Override
                 public boolean hasMetadata()
                 {
-                    return false;
+                    return !metadata.isEmpty();
                 }
 
                 @Override
                 public Map<String,String> getMetadata()
                 {
-                    return Map.of();
+                    return metadata;
                 }
             };
         }

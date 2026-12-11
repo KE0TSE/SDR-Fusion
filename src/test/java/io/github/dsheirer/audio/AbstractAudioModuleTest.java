@@ -21,6 +21,7 @@ import io.github.dsheirer.alias.AliasListFamily;
 import io.github.dsheirer.alias.id.talkgroup.Talkgroup;
 import io.github.dsheirer.audio.call.AudioCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEventType;
+import io.github.dsheirer.audio.call.AudioCallSnapshot;
 import io.github.dsheirer.audio.call.AudioActivityCallEvent;
 import io.github.dsheirer.audio.call.CallEncryptionEvidence;
 import io.github.dsheirer.audio.call.CallEncryptionState;
@@ -49,6 +50,41 @@ import org.junit.jupiter.api.Test;
 
 class AbstractAudioModuleTest
 {
+    @Test
+    void recordingEvidenceDoesNotCreateAudioOrTouchItsTimingAndQuality()
+    {
+        TestAudioModule module = new TestAudioModule(AliasList.empty("Test"), 60_000L);
+        List<AudioCallEvent> events = new ArrayList<>();
+        module.setAudioCallEventListener(events::add);
+        byte[] original = {1, 2, 3, 4};
+        module.recordReceivedVoiceFrame(original, 900L);
+        assertTrue(events.isEmpty(), "Recording evidence alone must not create a playable call");
+
+        module.beginAt(1_000L);
+        AudioCallSnapshot created = events.getFirst().snapshot();
+        int priorEventCount = events.size();
+        long priorActivity = module.getCurrentAudioCall().getLastActivityTimestamp();
+        module.recordReceivedVoiceFrame(original, 5_000L);
+        assertEquals(priorEventCount, events.size(), "Evidence must reuse existing audio/completion queue entries");
+        assertEquals(priorActivity, module.getCurrentAudioCall().getLastActivityTimestamp());
+        assertEquals(0, module.getCurrentAudioCall().getAudioBufferCount());
+        module.closeAt(1_100L);
+        AudioCallEvent completed = events.getLast();
+        assertEquals(AudioCallEventType.CALL_COMPLETED, completed.eventType());
+        assertEquals(created.voiceCallQuality(), completed.snapshot().voiceCallQuality());
+        assertEquals(List.of(new io.github.dsheirer.audio.call.TimestampedVoiceFingerprint(
+            io.github.dsheirer.audio.call.VoiceFrameFingerprint.compute(original), 5_000L)),
+            completed.recordingFrames().fingerprints());
+        int completedCount = events.size();
+        module.recordReceivedVoiceFrame(original, 6_000L);
+        assertEquals(completedCount, events.size(), "Recording evidence cannot reopen a completed call");
+        module.beginAt(7_000L);
+        module.appendFrameAt(7_020L, 99L);
+        assertTrue(events.getLast().recordingFrames().fingerprints().isEmpty(),
+            "A completed call's recording evidence must not cross into the next call");
+        module.closeAt(7_100L);
+    }
+
     @Test
     void changedAudioOrderAppliesOnlyToNewPhysicalCallsInBothP25Phases()
     {

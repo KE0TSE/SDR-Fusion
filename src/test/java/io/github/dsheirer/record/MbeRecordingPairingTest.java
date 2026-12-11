@@ -13,6 +13,7 @@ import io.github.dsheirer.audio.call.CallLegSource;
 import io.github.dsheirer.audio.call.CallLegSummary;
 import io.github.dsheirer.audio.call.CompletedAudioCall;
 import io.github.dsheirer.audio.call.LogicalCallId;
+import io.github.dsheirer.audio.call.RecordingVoiceFrames;
 import io.github.dsheirer.audio.call.SourceCallReference;
 import io.github.dsheirer.audio.call.TimestampedVoiceFingerprint;
 import io.github.dsheirer.audio.call.VoiceCallQuality;
@@ -270,6 +271,52 @@ class MbeRecordingPairingTest
         assertTrue(Files.exists(path("format-second.mbe")));
     }
 
+    @Test void originalRecordingEvidencePairsEncryptedFramesEvenWhenPlayableAudioHasFewerDifferentFrames() throws Exception
+    {
+        MbeRecordingPairing service = service();
+        MBECallSequence raw = sequence("received", 1, 10);
+        raw.setEncrypted(true);
+        CompletedAudioCall base = audio("received", raw);
+        CallLegSummary nativeLeg = base.callLegSummaries().getFirst();
+        List<TimestampedVoiceFingerprint> decrypted = List.of(new TimestampedVoiceFingerprint(987_654L, 1_000));
+        CallLegSummary winner = new CallLegSummary(nativeLeg.callLegId(), nativeLeg.source(), 1_000, 2_000,
+            VoiceCallQuality.EMPTY, 160L, false, false, true, null,
+            (io.github.dsheirer.identifier.Identifier<?>)null, null, decrypted)
+            .withActivityCallToken("received").withRecordingVoiceFrames(nativeLeg.recordingVoiceFrames());
+        CompletedAudioCall filtered = new CompletedAudioCall(base.logicalCallId(), base.snapshot(),
+            List.of(new float[160]), base.resolvedPolicy(), List.of(winner), base.nativeAudioSnapshot(), null);
+        Path audio = path("received.mp3"), fallback = path("received-raw.mbe");
+        assertTrue(service.capture(raw, fallback, 0, () -> true));
+        service.audioRecorded(filtered, audio);
+        await(() -> Files.exists(path("received.mbe")));
+        var json = new ObjectMapper().readTree(path("received.mbe").toFile());
+        assertEquals(10, json.path("frames").size());
+        assertTrue(json.path("encrypted").asBoolean());
+        assertFalse(Files.exists(fallback));
+    }
+
+    @Test void audioMatchingFingerprintsCannotSubstituteForUnavailableOrIncompleteRecordingEvidence() throws Exception
+    {
+        MbeRecordingPairing service = service();
+        MBECallSequence raw = sequence("incomplete", 1, 5);
+        CompletedAudioCall base = audio("incomplete", raw);
+        for(RecordingVoiceFrames evidence: List.of(RecordingVoiceFrames.UNAVAILABLE,
+            new RecordingVoiceFrames(base.callLegSummaries().getFirst().recordingVoiceFrames().fingerprints(), false)))
+        {
+            CallLegSummary winner = base.callLegSummaries().getFirst().withRecordingVoiceFrames(evidence);
+            CompletedAudioCall incomplete = new CompletedAudioCall(base.logicalCallId(), base.snapshot(),
+                base.audioBuffers(), base.resolvedPolicy(), List.of(winner), base.nativeAudioSnapshot(), null);
+            Path audio = path(evidence == RecordingVoiceFrames.UNAVAILABLE ? "unavailable.mp3" : "incomplete.mp3");
+            service.audioRecorded(incomplete, audio);
+            assertFalse(service.isReserved(audio));
+        }
+        assertTrue(service.capture(raw, path("incomplete-raw.mbe"), 0, () -> false));
+        assertTrue(service.stopAndAwait(3, TimeUnit.SECONDS));
+        assertTrue(Files.exists(path("incomplete-raw.mbe")));
+        assertFalse(Files.exists(path("unavailable.mbe")));
+        assertFalse(Files.exists(path("incomplete.mbe")));
+    }
+
     @Test void rawExpiryStartsOnlyAfterItsPhysicalCallCompletesAndAudioReceiptsExpire() throws Exception
     {
         MbeRecordingPairing service = service();
@@ -445,7 +492,8 @@ class MbeRecordingPairingTest
                 Math.max(1, frame.getTimestamp()))).toList();
         return new CallLegSummary(leg, CallLegSource.UNKNOWN, 1_000, 2_000, VoiceCallQuality.EMPTY,
             frames.getVoiceFrames().size() * 160L, false, truncated, winner, null,
-            (io.github.dsheirer.identifier.Identifier<?>)null, null, fingerprints).withActivityCallToken(token);
+            (io.github.dsheirer.identifier.Identifier<?>)null, null, fingerprints).withActivityCallToken(token)
+            .withRecordingVoiceFrames(new RecordingVoiceFrames(fingerprints, true));
     }
 
     private static void await(BooleanSupplier condition) throws Exception

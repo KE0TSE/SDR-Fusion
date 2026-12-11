@@ -357,6 +357,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
     private void produceAudioFrame(byte[] frame, long timestamp)
     {
         long rawFingerprint = VoiceFrameFingerprint.compute(frame);
+        recordReceivedVoiceFrame(rawFingerprint, timestamp);
         if(mEncryptionState.isEncrypted())
         {
             if(mVoiceFrameDecryptor == null || !mVoiceFrameDecryptor.isImplemented())

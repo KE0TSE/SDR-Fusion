@@ -11,10 +11,17 @@ import io.github.dsheirer.bits.BinaryMessage;
 final class FingerprintTestDecryptor implements VoiceFrameDecryptor
 {
     private final int mBytes;
+    private final boolean mMutateInput;
 
     FingerprintTestDecryptor(int bytes)
     {
+        this(bytes, false);
+    }
+
+    FingerprintTestDecryptor(int bytes, boolean mutateInput)
+    {
         mBytes = bytes;
+        mMutateInput = mutateInput;
     }
 
     public boolean isImplemented() { return true; }
@@ -22,14 +29,16 @@ final class FingerprintTestDecryptor implements VoiceFrameDecryptor
 
     public byte[] decrypt(byte[] frame)
     {
-        byte[] decrypted = new byte[mBytes];
+        byte[] decrypted = mMutateInput ? frame : new byte[mBytes];
+        java.util.Arrays.fill(decrypted, (byte)0);
         decrypted[0] = (byte)0x80;
         return decrypted;
     }
 
     public BinaryMessage decrypt(BinaryMessage frame)
     {
-        BinaryMessage decrypted = new BinaryMessage(mBytes * 8);
+        BinaryMessage decrypted = mMutateInput ? frame : new BinaryMessage(mBytes * 8);
+        decrypted.clear();
         decrypted.set(0);
         return decrypted;
     }

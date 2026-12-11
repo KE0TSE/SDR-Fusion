@@ -394,7 +394,7 @@ class P25P1AudioModuleTest
 
     private void checkImbeFingerprints(boolean encrypted) throws Exception
     {
-        IAudioCodec codec = new TestAudioCodec();
+        IAudioCodec codec = new TestAudioCodec(new float[160], true);
         P25P1AudioModule module = new P25P1AudioModule(new UserPreferences(), AliasList.empty("timing"))
         {
             @Override
@@ -430,9 +430,12 @@ class P25P1AudioModuleTest
             {
                 Field decryptor = P25P1AudioModule.class.getDeclaredField("mVoiceFrameDecryptor");
                 decryptor.setAccessible(true);
-                decryptor.set(module, new FingerprintTestDecryptor(18));
+                decryptor.set(module, new FingerprintTestDecryptor(18, true));
             }
-            module.receive(new LDU1Message(new CorrectedBinaryMessage(1_568), 0x123, 1_180L));
+            var voice = new LDU1Message(new CorrectedBinaryMessage(1_568), 0x123, 1_180L);
+            List<Long> receivedFingerprints = voice.getIMBEFrames().stream()
+                .map(VoiceFrameFingerprint::compute).toList();
+            module.receive(voice);
 
             List<Long> timestamps = events.stream()
                 .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME)
@@ -448,6 +451,15 @@ class P25P1AudioModuleTest
             byte[] expected = new byte[18];
             if(encrypted) expected[0] = (byte)0x80;
             assertEquals(VoiceFrameFingerprint.compute(expected), frames.getFirst().voiceFrameFingerprint());
+            var recording = events.stream().flatMap(event -> event.recordingFrames().fingerprints().stream()).toList();
+            assertEquals(receivedFingerprints,
+                recording.stream().map(frame -> frame.fingerprint()).toList());
+            assertEquals(timestamps, recording.stream().map(frame -> frame.carrierTimestamp()).toList());
+            assertTrue(events.stream().filter(event -> !event.recordingFrames().fingerprints().isEmpty())
+                .allMatch(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME));
+            if(encrypted)
+                assertNotEquals(recording.getFirst().fingerprint(), frames.getFirst().voiceFrameFingerprint(),
+                    "Original recording identity and decrypted audio proof have different responsibilities");
 
             for(int index = 1; index < timestamps.size(); index++)
             {
@@ -533,6 +545,7 @@ class P25P1AudioModuleTest
     private static final class TestAudioCodec implements IAudioCodec
     {
         private final float[] mSamples;
+        private final boolean mMutateFrames;
         private float[] mLastDecodedSamples;
 
         private TestAudioCodec()
@@ -542,7 +555,13 @@ class P25P1AudioModuleTest
 
         private TestAudioCodec(float[] samples)
         {
+            this(samples, false);
+        }
+
+        private TestAudioCodec(float[] samples, boolean mutateFrames)
+        {
             mSamples = samples.clone();
+            mMutateFrames = mutateFrames;
         }
 
         @Override
@@ -560,6 +579,7 @@ class P25P1AudioModuleTest
         @Override
         public IAudioWithMetadata getAudioWithMetadata(byte[] frame)
         {
+            if(mMutateFrames) java.util.Arrays.fill(frame, (byte)0x33);
             mLastDecodedSamples = mSamples.clone();
             float[] audio = mLastDecodedSamples;
             return new IAudioWithMetadata()

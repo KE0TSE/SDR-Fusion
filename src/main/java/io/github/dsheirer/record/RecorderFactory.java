@@ -132,7 +132,9 @@ public class RecorderFactory
         // Alias selection uses every existing tuner-backed codec recorder, independently of audio recording.
         boolean allMbe = channel.getRecordConfiguration().getRecorders().contains(channel.isTrafficChannel() ?
             RecorderType.TRAFFIC_MBE_CALL_SEQUENCE : RecorderType.MBE_CALL_SEQUENCE);
-        if(!remote && channel.getSourceConfiguration() instanceof SourceConfigTuner && (allMbe || aliases != null))
+        boolean tunerSource = channel.getSourceConfiguration() instanceof SourceConfigTuner ||
+            channel.getSourceConfiguration() instanceof SourceConfigTunerMultipleFrequency;
+        if(tunerSource && (allMbe || aliases != null))
         {
             long frequency = getFrequency(channel);
             io.github.dsheirer.audio.codec.mbe.MBECallSequenceRecorder recorder =
@@ -164,9 +166,9 @@ public class RecorderFactory
         {
             return ((SourceConfigTuner)channel.getSourceConfiguration()).getFrequency();
         }
-        else if(channel.getSourceConfiguration() instanceof SourceConfigTunerMultipleFrequency)
+        else if(channel.getSourceConfiguration() instanceof SourceConfigTunerMultipleFrequency source)
         {
-            return ((SourceConfigTunerMultipleFrequency)channel.getSourceConfiguration()).getFrequencies().get(0);
+            return source.getPreferredFrequency();
         }
         else if(channel.getSourceConfiguration() instanceof SourceConfigRemote remote)
         {

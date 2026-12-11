@@ -335,6 +335,11 @@ class DMRAudioModuleTest
             assertEquals(3, audio.size());
             assertTrue(audio.stream().allMatch(event -> event.voiceFrameTimestamp() == 1_200L &&
                 event.snapshot().timeslot() == TIMESLOT && event.audioFrame().length == 160));
+            var recording = events.stream().flatMap(event -> event.recordingFrames().fingerprints().stream()).toList();
+            assertEquals(rawFingerprints, recording.stream().map(frame -> frame.fingerprint()).toList());
+            assertTrue(recording.stream().allMatch(frame -> frame.carrierTimestamp() == 1_200L));
+            assertTrue(events.stream().filter(event -> !event.recordingFrames().fingerprints().isEmpty())
+                .allMatch(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME));
         }
         finally
         {

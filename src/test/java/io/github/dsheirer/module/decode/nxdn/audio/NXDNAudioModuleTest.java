@@ -225,6 +225,11 @@ class NXDNAudioModuleTest
             assertEquals(rawFingerprints, audio.stream().map(AudioCallEvent::voiceFrameFingerprint).toList());
             assertEquals(List.of(1_200L, 1_220L), audio.stream().map(AudioCallEvent::voiceFrameTimestamp).toList());
             assertTrue(audio.stream().allMatch(event -> event.snapshot().timeslot() == 0 && event.audioFrame().length == 160));
+            var recording = events.stream().flatMap(event -> event.recordingFrames().fingerprints().stream()).toList();
+            assertEquals(rawFingerprints, recording.stream().map(frame -> frame.fingerprint()).toList());
+            assertEquals(List.of(1_200L, 1_220L), recording.stream().map(frame -> frame.carrierTimestamp()).toList());
+            assertTrue(events.stream().filter(event -> !event.recordingFrames().fingerprints().isEmpty())
+                .allMatch(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME));
         }
         finally
         {

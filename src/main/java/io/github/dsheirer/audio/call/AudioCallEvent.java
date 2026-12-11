@@ -19,6 +19,7 @@
 
 package io.github.dsheirer.audio.call;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.Arrays;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
@@ -30,14 +31,25 @@ import org.jspecify.annotations.Nullable;
  * the same continuing call
  * @param voiceFrameTimestamp carrier timestamp for the vocoder frame fingerprint, or zero when the event does not
  * carry voice-frame evidence
+ * @param voiceFrameFingerprint received/decrypted content evidence for AUDIO_FRAME
  * @param correctedVoiceFrameFingerprint optional exact fingerprint of successfully decoded, error-corrected voice
  * bits; zero when this evidence is unavailable
+ * @param recordingFrames original received-frame metadata since the previous audio event, including filtered
+ * frames; remaining metadata is detached with call completion
  */
 public record AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot snapshot,
                              float @Nullable [] audioFrame, boolean continuationExpected,
                              long voiceFrameFingerprint, long voiceFrameTimestamp,
-                             long correctedVoiceFrameFingerprint)
+                             long correctedVoiceFrameFingerprint, @JsonIgnore RecordingFrameBatch recordingFrames)
 {
+    public AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot snapshot, float @Nullable [] audioFrame,
+                          boolean continuationExpected, long voiceFrameFingerprint, long voiceFrameTimestamp,
+                          long correctedVoiceFrameFingerprint)
+    {
+        this(eventType, snapshot, audioFrame, continuationExpected, voiceFrameFingerprint, voiceFrameTimestamp,
+            correctedVoiceFrameFingerprint, RecordingFrameBatch.EMPTY);
+    }
+
     public AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot snapshot, float @Nullable [] audioFrame,
                           boolean continuationExpected, long voiceFrameFingerprint, long voiceFrameTimestamp)
     {
@@ -48,6 +60,10 @@ public record AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot sna
     {
         Objects.requireNonNull(eventType, "Audio call event type is required");
         Objects.requireNonNull(snapshot, "Audio call snapshot is required");
+        recordingFrames = recordingFrames != null ? recordingFrames : RecordingFrameBatch.EMPTY;
+        if(eventType != AudioCallEventType.AUDIO_FRAME && eventType != AudioCallEventType.CALL_COMPLETED &&
+            (recordingFrames.size() > 0 || !recordingFrames.complete()))
+            throw new IllegalArgumentException("Only audio or call completion can carry recording-frame metadata");
 
         if(eventType == AudioCallEventType.AUDIO_FRAME)
         {
@@ -119,6 +135,7 @@ public record AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot sna
             voiceFrameFingerprint == that.voiceFrameFingerprint &&
             voiceFrameTimestamp == that.voiceFrameTimestamp &&
             correctedVoiceFrameFingerprint == that.correctedVoiceFrameFingerprint &&
+            recordingFrames.equals(that.recordingFrames) &&
             eventType == that.eventType &&
             Objects.equals(snapshot, that.snapshot) &&
             Arrays.equals(audioFrame, that.audioFrame);
@@ -128,7 +145,7 @@ public record AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot sna
     public int hashCode()
     {
         int result = Objects.hash(eventType, snapshot, continuationExpected, voiceFrameFingerprint,
-            voiceFrameTimestamp, correctedVoiceFrameFingerprint);
+            voiceFrameTimestamp, correctedVoiceFrameFingerprint, recordingFrames);
         result = 31 * result + Arrays.hashCode(audioFrame);
         return result;
     }
@@ -144,6 +161,7 @@ public record AudioCallEvent(AudioCallEventType eventType, AudioCallSnapshot sna
             ", voiceFrameFingerprint=" + voiceFrameFingerprint +
             ", voiceFrameTimestamp=" + voiceFrameTimestamp +
             ", correctedVoiceFrameFingerprint=" + correctedVoiceFrameFingerprint +
+            ", recordingFrames=" + recordingFrames +
             "]";
     }
 }

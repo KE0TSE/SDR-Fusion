@@ -525,6 +525,13 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
             return;
         }
 
+        long receivedTimestamp = firstVoiceFrameTimestamp(ldu.getTimestamp(), ldu.getIMBEFrames().size());
+        for(byte[] frame: ldu.getIMBEFrames())
+        {
+            recordReceivedVoiceFrame(frame, receivedTimestamp);
+            receivedTimestamp += VOICE_FRAME_DURATION_MILLISECONDS;
+        }
+
         if(mEncryptionState.isClear())
         {
             if(!mEncryptionState.isKnown())

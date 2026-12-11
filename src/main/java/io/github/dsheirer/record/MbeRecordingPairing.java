@@ -142,11 +142,12 @@ public final class MbeRecordingPairing implements AutoCloseable
         CallLegSummary winner = call.callLegSummaries().stream().filter(leg -> leg.winner() &&
             leg.callLegId().equals(nativeSnapshot.callLegId())).findFirst().orElse(null);
         if(winner == null || winner.ingressLoss() || winner.audioTruncated() ||
-            nativeSnapshot.activityCallToken() == null || winner.voiceFrameFingerprints().isEmpty()) return;
+            nativeSnapshot.activityCallToken() == null || !winner.recordingVoiceFrames().complete() ||
+            winner.recordingVoiceFrames().fingerprints().isEmpty()) return;
         long samples = 0;
         for(float[] frame: call.audioBuffers()) if(frame != null) samples += frame.length;
-        int units = winner.voiceFrameFingerprints().size();
-        if(samples != (long)units * 160L || winner.retainedAudioSampleCount() != samples) return;
+        int units = winner.recordingVoiceFrames().fingerprints().size();
+        if(samples == 0L || winner.retainedAudioSampleCount() != samples) return;
         Path companion = normalized(MbeRecordingFiles.companionPath(audio));
         mProducers.incrementAndGet();
         try
@@ -158,7 +159,7 @@ public final class MbeRecordingPairing implements AutoCloseable
                 return;
             }
             AudioInput input = new AudioInput(nativeSnapshot.activityCallToken(), nativeSnapshot.timeslot(),
-                winner.voiceFrameFingerprints(), normalized(audio), companion, units);
+                winner.recordingVoiceFrames().fingerprints(), normalized(audio), companion, units);
             if(mQueue.offer(input)) LockSupport.unpark(mWorker);
             else
             {
