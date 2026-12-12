@@ -97,7 +97,7 @@ public class NXDNMessageFramer
     {
         if(mReferenceTimestamp > 0)
         {
-            return mReferenceTimestamp + (long)(1000.0 * mDibitSinceTimestampCounter / 4800);
+            return mReferenceTimestamp + 1000L * mDibitSinceTimestampCounter / mSymbolsPerSecond;
         }
         else
         {
