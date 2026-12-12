@@ -22,10 +22,14 @@ import io.github.dsheirer.audio.call.AudioCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEventType;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
+import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionContext;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptor;
+import io.github.dsheirer.audio.codec.mbe.decrypt.nxdn.NxdnAmbeAdapter;
+import io.github.dsheirer.audio.codec.mbe.decrypt.nxdn.NxdnPrivacyFrameDecryptor;
 import io.github.dsheirer.bits.BinaryMessage;
 import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.module.decode.nxdn.layer2.LICH;
+import io.github.dsheirer.module.decode.nxdn.layer2.SACCHFragment;
 import io.github.dsheirer.module.decode.nxdn.layer3.NXDNMessageType;
 import io.github.dsheirer.module.decode.nxdn.layer3.call.Audio;
 import io.github.dsheirer.module.decode.nxdn.layer3.call.TransmissionRelease;
@@ -33,6 +37,8 @@ import io.github.dsheirer.module.decode.nxdn.layer3.call.VoiceCall;
 import io.github.dsheirer.module.decode.nxdn.layer3.scch.CallInfo;
 import io.github.dsheirer.module.decode.nxdn.layer3.type.AudioCodec;
 import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionKey;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -185,6 +191,87 @@ class NXDNAudioModuleTest
         mAudioModule.receive(transmissionRelease(2_000L));
 
         assertEquals(CallEncryptionState.UNKNOWN, completedEvents().getFirst().snapshot().encryptionState());
+    }
+
+    @Test
+    void scramblerRecoversMissingFirstBlockAndMixedVoiceControlAt4800() throws Exception
+    {
+        assertScramblerAlignment(false);
+    }
+
+    @Test
+    void scramblerRecoversMissingFirstBlockAndRepeatedVoicePositionAt9600() throws Exception
+    {
+        assertScramblerAlignment(true);
+    }
+
+    private void assertScramblerAlignment(boolean highRate) throws Exception
+    {
+        UserPreferences preferences = new UserPreferences();
+        VoiceEncryptionKey key = new VoiceEncryptionKey();
+        key.setProtocol(VoiceEncryptionProtocol.NXDN);
+        key.setAlgorithmId(NxdnPrivacyFrameDecryptor.SCRAMBLER);
+        key.setKeyId(7);
+        key.setKeyHex("01".repeat(2));
+
+        // Generate one complete, uninterrupted Scramble superframe. Only the receiver sees the gaps.
+        var context = new VoiceEncryptionContext(key.getProtocol(), key.getAlgorithmId(), key.getKeyId(), null, 0, null);
+        var sender = new NxdnPrivacyFrameDecryptor(context, key);
+        byte[] clear = NxdnAmbeAdapter.encode(new boolean[49]);
+        List<byte[]> frames = new ArrayList<>();
+        for(int i = 0; i < 16; i++)
+        {
+            frames.add(sender.decrypt(clear));
+        }
+
+        TestAudioCodec codec = new TestAudioCodec();
+        NXDNAudioModule module = new NXDNAudioModule(preferences, AliasList.empty("scrambler"))
+        {
+            @Override public IAudioCodec getAudioCodec() { return codec; }
+        };
+        try
+        {
+            preferences.getEncryptionKeyPreference().addKey(key);
+            module.receive(encryptedVoiceCall(1_000L, LICH.RDCH_OUTBOUND_SINGLE_FACCH1_FACCH1, highRate));
+            LICH voice = LICH.RDCH_OUTBOUND_SUPER_VOICE_VOICE;
+            if(highRate)
+            {
+                module.receive(voiceBlock(1_120L, 3, voice, frames.subList(8, 12)));
+                module.receive(voiceBlock(1_200L, 1, voice, frames.subList(0, 4)));
+                module.receive(voiceBlock(1_360L, 1, voice, frames.subList(0, 4)));
+            }
+            else
+            {
+                module.receive(voiceBlock(1_160L, 2, voice, frames.subList(4, 8)));
+                module.receive(voiceBlock(1_240L, 3, LICH.RDCH_OUTBOUND_SUPER_FACCH1_VOICE, frames.subList(10, 12)));
+                module.receive(voiceBlock(1_320L, 4, LICH.RDCH_OUTBOUND_SUPER_VOICE_FACCH1, frames.subList(12, 14)));
+                module.receive(voiceBlock(1_400L, 1, voice, frames.subList(0, 4)));
+                // Corrupt signaling must not move otherwise contiguous speech to quarter four.
+                Audio damaged = voiceBlock(1_480L, 4, voice, frames.subList(4, 8));
+                damaged.getSACCHFragment().setValid(false);
+                module.receive(damaged);
+            }
+            assertEquals(highRate ? 12 : 16, codec.mFrames.size());
+            for(byte[] decoded : codec.mFrames)
+            {
+                assertArrayEquals(clear, decoded);
+            }
+        }
+        finally
+        {
+            module.dispose();
+            preferences.getEncryptionKeyPreference().removeKey(key);
+        }
+    }
+
+    private static Audio voiceBlock(long timestamp, int quarter, LICH lich, List<byte[]> frames)
+    {
+        Audio audio = new Audio(AudioCodec.HALF_RATE, frames, timestamp, 3, lich);
+        CorrectedBinaryMessage bits = new CorrectedBinaryMessage(32);
+        bits.load(0, 2, 4 - quarter);
+        bits.load(2, 6, 3);
+        audio.setSACCHFragment(new SACCHFragment(bits, timestamp, lich));
+        return audio;
     }
 
     @Test
@@ -432,11 +519,16 @@ class NXDNAudioModuleTest
 
     private static VoiceCall encryptedVoiceCall(long timestamp)
     {
+        return encryptedVoiceCall(timestamp, LICH.RTCH_OUTBOUND_SUPER_FACCH1_FACCH1, false);
+    }
+
+    private static VoiceCall encryptedVoiceCall(long timestamp, LICH lich, boolean highRate)
+    {
         CorrectedBinaryMessage message = callBits();
+        message.load(19, 5, highRate ? 2 : 0);
         message.load(56, 2, 1);
         message.load(58, 6, 7);
-        return new VoiceCall(message, timestamp, NXDNMessageType.TRAFFIC_OUT_01_CC_VOICE_CALL, 3,
-            LICH.RTCH_OUTBOUND_SUPER_FACCH1_FACCH1);
+        return new VoiceCall(message, timestamp, NXDNMessageType.TRAFFIC_OUT_01_CC_VOICE_CALL, 3, lich);
     }
 
     private static TransmissionRelease transmissionRelease(long timestamp)
@@ -461,6 +553,7 @@ class NXDNAudioModuleTest
 
     private static final class TestAudioCodec implements IAudioCodec
     {
+        private final List<byte[]> mFrames = new ArrayList<>();
         private final float[] mAudio;
         private final boolean mMutateInput;
 
@@ -495,6 +588,7 @@ class NXDNAudioModuleTest
         @Override
         public IAudioWithMetadata getAudioWithMetadata(byte[] frame)
         {
+            mFrames.add(frame.clone());
             if(mMutateInput) Arrays.fill(frame, (byte)0x55);
             return new IAudioWithMetadata()
             {

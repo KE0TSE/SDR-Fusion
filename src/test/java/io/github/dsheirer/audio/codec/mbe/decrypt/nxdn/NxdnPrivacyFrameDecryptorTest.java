@@ -13,6 +13,7 @@ package io.github.dsheirer.audio.codec.mbe.decrypt.nxdn;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionContext;
@@ -61,6 +62,8 @@ class NxdnPrivacyFrameDecryptorTest
 
         assertClear(des.decrypt(hex("5A15117BC1A2267FA5")));
         assertClear(aes.decrypt(hex("BD4503BDC7F187AF31")));
+        assertFalse(des.alignScrambler(8));
+        assertFalse(aes.alignScrambler(8));
         des.skipVoiceFrames(30);
         aes.skipVoiceFrames(30);
 

@@ -36,6 +36,7 @@ import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionKeyResolver;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptionException;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptor;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptorFactory;
+import io.github.dsheirer.audio.codec.mbe.decrypt.nxdn.NxdnPrivacyFrameDecryptor;
 import io.github.dsheirer.audio.squelch.SquelchState;
 import io.github.dsheirer.audio.squelch.SquelchStateEvent;
 import io.github.dsheirer.bits.BinaryMessage;
@@ -345,21 +346,23 @@ public class NXDNAudioModule extends AmbeAudioModule
     {
         if(mAudioCodec != null && mAudioCodec.equals(AudioCodec.HALF_RATE)) //Full rate not yet supported
         {
-            skipMissingVoicePositions(audio);
             long timestamp = audio.getTimestamp();
             mEncryptionContextTracker.beginAudioFrame(timestamp);
+            VoiceFrame marker = mEncryptionContextTracker.createVoiceFrame(timestamp,
+                BinaryMessage.from(audio.getAudioFrames().getFirst()).toHexString());
+
+            if(marker.getAlgorithm() != null || marker.getKeyId() != null)
+            {
+                updateDecryptor(marker);
+                mPreviousSACCHStructure = null;
+            }
+
+            alignVoiceFrames(audio);
 
             for(byte[] frame : audio.getAudioFrames())
             {
                 long rawFingerprint = VoiceFrameFingerprint.compute(frame);
                 recordReceivedVoiceFrame(rawFingerprint, timestamp);
-                VoiceFrame marker = mEncryptionContextTracker.createVoiceFrame(timestamp,
-                    BinaryMessage.from(frame).toHexString());
-
-                if(marker.getAlgorithm() != null || marker.getKeyId() != null)
-                {
-                    updateDecryptor(marker);
-                }
 
                 if(!mEncryptionState.isEncrypted() || mDecryptor != null)
                 {
@@ -389,41 +392,50 @@ public class NXDNAudioModule extends AmbeAudioModule
     }
 
     /**
-     * At 9600 bps/EHR, alternating RF frames carry FACCH1 instead of four VCH positions.  NXDN encryption advances
-     * across those absent positions, so preserve alignment using the SACCH 1-of-4 sequence carried by voice frames.
+     * Each SACCH quarter reserves four voice positions, including two for each half replaced by FACCH1
+     * (NXDN TS 1-D 5.4.4.1 and 5.4.6). The first received voice can start partway through a superframe.
      */
-    private void skipMissingVoicePositions(Audio audio)
+    private void alignVoiceFrames(Audio audio)
     {
-        if(!audio.hasValidSACCH())
+        if(mDecryptor == null || !audio.hasValidSACCH() || !audio.getSACCHFragment().isSuperFrame())
         {
             mPreviousSACCHStructure = null;
             return;
         }
 
-        Structure current = audio.getSACCHFragment().getStructure();
         int previousIndex = getSACCHIndex(mPreviousSACCHStructure);
+        Structure current = audio.getSACCHFragment().getStructure();
         int currentIndex = getSACCHIndex(current);
+        mPreviousSACCHStructure = current;
 
-        if(mDecryptor != null && previousIndex >= 0 && currentIndex >= 0)
+        if(currentIndex < 0)
         {
-            int advance = (currentIndex - previousIndex + 4) % 4;
-            int missingFrames = Math.max(0, advance - 1) * 4;
+            return;
+        }
 
-            if(missingFrames > 0)
+        try
+        {
+            int position = currentIndex * 4 + (audio.getLICH().isFACCH1First() ? 2 : 0);
+            if(mDecryptor instanceof NxdnPrivacyFrameDecryptor nxdn && nxdn.alignScrambler(position))
             {
-                try
+                return;
+            }
+
+            // At 9600 bps, OFB still advances across alternating control-only frames.
+            if(previousIndex >= 0)
+            {
+                int advance = (currentIndex - previousIndex + 4) % 4;
+                if(advance > 1)
                 {
-                    mDecryptor.skipVoiceFrames(missingFrames);
-                }
-                catch(VoiceFrameDecryptionException e)
-                {
-                    LOGGER.warn("Unable to align NXDN voice decryption: {}", e.getMessage());
-                    mDecryptor = null;
+                    mDecryptor.skipVoiceFrames((advance - 1) * 4);
                 }
             }
         }
-
-        mPreviousSACCHStructure = current;
+        catch(VoiceFrameDecryptionException e)
+        {
+            LOGGER.warn("Unable to align NXDN voice decryption: {}", e.getMessage());
+            mDecryptor = null;
+        }
     }
 
     private static int getSACCHIndex(Structure structure)

@@ -97,6 +97,21 @@ public class NxdnPrivacyFrameDecryptor implements VoiceFrameDecryptor
         return decrypted;
     }
 
+    /**
+     * Scramble repeats every superframe (NXDN TS 1-D 5.4.4.1). OFB spans two superframes and
+     * must retain its IV-relative position, so return false for the caller's normal gap handling.
+     */
+    public boolean alignScrambler(int voicePosition) throws VoiceFrameDecryptionException
+    {
+        if(mContext.getAlgorithmId() != SCRAMBLER)
+        {
+            return false;
+        }
+
+        skipVoiceFrames(Math.floorMod(voicePosition - mFrameIndex, SCRAMBLER_SESSION_FRAMES));
+        return true;
+    }
+
     @Override
     public void skipVoiceFrames(int voiceFrameCount) throws VoiceFrameDecryptionException
     {
