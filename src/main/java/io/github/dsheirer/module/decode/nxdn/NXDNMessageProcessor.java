@@ -56,7 +56,8 @@ public class NXDNMessageProcessor implements Listener<IMessage>
     private ChannelAccessInformation mChannelAccessInformation;
     private final Map<Integer, ChannelFrequency> mChannelFrequencyMap = new HashMap<>();
     private final PacketSequenceAssembler mPacketSequenceAssembler = new PacketSequenceAssembler();
-    private final SACCHAssembler mSACCHAssembler = new SACCHAssembler();
+    private final SACCHAssembler mSACCHAssembler;
+    private long mSACCHGeneration;
     private final TalkerAliasAssembler mTalkerAliasAssembler;
     private final int mVoiceWindowMillis;
     private Audio mPendingVoice;
@@ -108,8 +109,10 @@ public class NXDNMessageProcessor implements Listener<IMessage>
 
         mTalkerAliasAssembler = new TalkerAliasAssembler(configNXDN.getEncoding());
         // One four-frame superframe. 9600 EHR may alternate voice and FACCH1 frames.
+        int superframeMillis = 4 * NXDNMessageFramer.FRAME_LENGTH * 1000 / configNXDN.getTransmissionMode().getSymbolRate();
+        mSACCHAssembler = new SACCHAssembler(superframeMillis);
         mVoiceWindowMillis = configNXDN.isConventional() && !configNXDN.getTransmissionMode().isTypeD() ?
-            4 * NXDNMessageFramer.FRAME_LENGTH * 1000 / configNXDN.getTransmissionMode().getSymbolRate() : 0;
+            superframeMillis : 0;
     }
 
     /**
@@ -133,6 +136,24 @@ public class NXDNMessageProcessor implements Listener<IMessage>
     private void receive(IMessage message, long generation)
     {
         if(generation != mReceptionGeneration.get()) return;
+        // Preserve raw diagnostics, including CRC failures that must break a partial assembly.
+        if(message instanceof SACCHFragment fragment)
+        {
+            dispatch(fragment, generation);
+            if(generation == mReceptionGeneration.get())
+            {
+                // Only the decoder thread mutates the partial sequence. A retune can reset reception
+                // on another thread while we are assembling a message.
+                if(mSACCHGeneration != generation)
+                {
+                    mSACCHAssembler.reset();
+                    mSACCHGeneration = generation;
+                }
+                receive(mSACCHAssembler.process(fragment), generation);
+            }
+            return;
+        }
+
         List<NXDNMessage> additionalMessagesToDispatch = null;
 
         if(message != null && message.isValid())
@@ -155,19 +176,6 @@ public class NXDNMessageProcessor implements Listener<IMessage>
             }
 
             if(generation != mReceptionGeneration.get()) return;
-
-            //SACCH fragments are either standalone 4/4, or a sequence of 4 in a superframe. Reassemble them.
-            if(message instanceof SACCHFragment fragment)
-            {
-                dispatch(message, generation);
-                if(generation != mReceptionGeneration.get()) return;
-                message = null;
-                //Publish the completed SACCH message to this method so that it can be processed correctly and dispatch
-                //the original fragment and nullify the message to ensure correct sequencing where fragment 4 is
-                //dispatched first, and then the assembled SACCH message.
-                receive(mSACCHAssembler.process(fragment), generation);
-                if(generation != mReceptionGeneration.get()) return;
-            }
 
             if(message instanceof VoiceCall call)
             {
@@ -250,12 +258,9 @@ public class NXDNMessageProcessor implements Listener<IMessage>
         else if(message instanceof VoiceCall call)
         {
             // A new initial header starts a different transmission. Only a periodic header can confirm
-            // voice held for late entry. TS 1-A 6.4.1.1 requires all eight VCALL octets.
-            if(call.getMessage().size() >= 64)
-            {
-                mConfirmedVoice = call;
-                finishPendingVoice(call.getLICH().isSuperFrame() && matchesVoice(mPendingVoice, call, true), generation);
-            }
+            // voice held for late entry.
+            mConfirmedVoice = call;
+            finishPendingVoice(call.getLICH().isSuperFrame() && matchesVoice(mPendingVoice, call, true), generation);
         }
         else if(message instanceof Audio audio)
         {
@@ -323,7 +328,6 @@ public class NXDNMessageProcessor implements Listener<IMessage>
         mConfirmedVoice = null;
         mPendingVoice = null;
         resetTalkerAlias();
-        mSACCHAssembler.reset();
     }
 
     /**

@@ -48,6 +48,13 @@ public class VoiceCall extends Call
     }
 
     @Override
+    public boolean isValid()
+    {
+        // TS 1-A 6.4.1.1, Figure 6.4-1. All eight VCALL octets are mandatory.
+        return super.isValid() && getMessage().size() >= 64;
+    }
+
+    @Override
     public String toString()
     {
         StringBuilder sb = getMessageBuilder();

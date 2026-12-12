@@ -23,83 +23,102 @@ import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.module.decode.nxdn.layer3.NXDNLayer3Message;
 import io.github.dsheirer.module.decode.nxdn.layer3.NXDNMessageFactory;
 import io.github.dsheirer.module.decode.nxdn.layer3.NXDNMessageType;
+import io.github.dsheirer.module.decode.nxdn.layer3.type.Structure;
+import java.util.Arrays;
 
 /**
  * Assembles SACCH fragments into a Layer 3 message
  */
 public class SACCHAssembler
 {
-    private SACCHFragment mFragment1;
-    private SACCHFragment mFragment2;
-    private SACCHFragment mFragment3;
-    private SACCHFragment mFragment4;
+    private final SACCHFragment[] mParts = new SACCHFragment[4];
+    private final int mSuperframeMillis;
+    private int mCount;
+
+    public SACCHAssembler(int superframeMillis)
+    {
+        mSuperframeMillis = superframeMillis;
+    }
 
     /**
-     * Processes the SACCH fragment sequence to reassemble the embedded layer 3 message
-     * @param fragment to process
-     * @return assembled layer 3 message or null.
+     * TS 1-A 6.3.3 and TS 1-B 4.1.6. The same structure code denotes a standalone 18-bit
+     * message or the last part of a 72-bit message. Only the latter can complete a voice header.
      */
     public NXDNLayer3Message process(SACCHFragment fragment)
     {
-        if(fragment.isValid())
+        if(!fragment.isValid() || fragment.getMessage().size() < 26)
         {
-            switch(fragment.getStructure())
+            reset();
+            return null;
+        }
+
+        if(!fragment.isSuperFrame())
+        {
+            reset();
+            if(fragment.getStructure() != Structure.SACCH_4_OF_4_LAST_OR_SINGLE)
             {
-                case SACCH_1_OF_4:
-                    mFragment1 = fragment;
-                    break;
-                case SACCH_2_OF_4:
-                    mFragment2 = fragment;
-                    break;
-                case SACCH_3_OF_4:
-                    mFragment3 = fragment;
-                    break;
-                case SACCH_4_OF_4_LAST_OR_SINGLE:
-                    mFragment4 = fragment;
-                    return assemble();
+                return null;
             }
+
+            // TS 1-B 4.1.3: the standalone SACCH carries IDLE. Voice setup and release use FACCH1.
+            CorrectedBinaryMessage message = fragment.getFragment();
+            NXDNMessageType type = NXDNMessageType.getTraffic(message, fragment.getLICH());
+            if(type != NXDNMessageType.TRAFFIC_IN_16_CC_IDLE && type != NXDNMessageType.TRAFFIC_OUT_16_CC_IDLE)
+            {
+                return null;
+            }
+            return NXDNMessageFactory.get(type, message, fragment.getTimestamp(), fragment.getRAN(), fragment.getLICH());
         }
 
-        return null;
-    }
-
-    /**
-     * Assembles the fragments into a complete message
-     * @return
-     */
-    private NXDNLayer3Message assemble()
-    {
-        NXDNLayer3Message layer3 = null;
-
-        if(mFragment1 != null && mFragment2 != null && mFragment3 != null && mFragment4 != null && mFragment4.isSuperFrame())
+        int index = switch(fragment.getStructure())
         {
-            CorrectedBinaryMessage message = new CorrectedBinaryMessage(72);
-            message.load(0, mFragment1.getFragment());
-            message.load(18, mFragment2.getFragment());
-            message.load(36, mFragment3.getFragment());
-            message.load(54, mFragment4.getFragment());
-            NXDNMessageType type = NXDNMessageType.getTraffic(message, mFragment4.getLICH());
-            layer3 = NXDNMessageFactory.get(type, message, mFragment4.getTimestamp(), mFragment4.getRAN(), mFragment4.getLICH());
-        }
-        else if(mFragment4 != null && !mFragment4.isSuperFrame())
+            case SACCH_1_OF_4 -> 0;
+            case SACCH_2_OF_4 -> 1;
+            case SACCH_3_OF_4 -> 2;
+            case SACCH_4_OF_4_LAST_OR_SINGLE -> 3;
+            default -> -1;
+        };
+
+        if(index == 0)
         {
-            CorrectedBinaryMessage message = new CorrectedBinaryMessage(18);
-            message.load(0, mFragment4.getFragment());
-            NXDNMessageType type = NXDNMessageType.getTraffic(message, mFragment4.getLICH());
-            layer3 = NXDNMessageFactory.get(type, message, mFragment4.getTimestamp(), mFragment4.getRAN(), mFragment4.getLICH());
+            reset();
+        }
+        else if(index != mCount || !continuesSuperframe(fragment))
+        {
+            reset();
+            return null;
         }
 
+        mParts[mCount++] = fragment;
+        if(mCount < mParts.length)
+        {
+            return null;
+        }
+
+        CorrectedBinaryMessage message = new CorrectedBinaryMessage(72);
+        for(int i = 0; i < mParts.length; i++)
+        {
+            message.load(i * 18, mParts[i].getFragment());
+        }
         reset();
-
-        return layer3;
+        NXDNMessageType type = NXDNMessageType.getTraffic(message, fragment.getLICH());
+        return NXDNMessageFactory.get(type, message, fragment.getTimestamp(), fragment.getRAN(), fragment.getLICH());
     }
-    /** Discards partial link control when reception is reset or changes to another call context. */
+
+    private boolean continuesSuperframe(SACCHFragment fragment)
+    {
+        SACCHFragment first = mParts[0];
+        // Allow different voice/FACCH1 layouts and timestamp jitter within one superframe.
+        return fragment.getRAN() == first.getRAN() &&
+            fragment.getLICH().getRFChannel() == first.getLICH().getRFChannel() &&
+            fragment.getLICH().getDirection() == first.getLICH().getDirection() &&
+            fragment.getTimestamp() >= mParts[mCount - 1].getTimestamp() &&
+            fragment.getTimestamp() - first.getTimestamp() < mSuperframeMillis;
+    }
+
     public void reset()
     {
-        mFragment1 = null;
-        mFragment2 = null;
-        mFragment3 = null;
-        mFragment4 = null;
+        Arrays.fill(mParts, null);
+        mCount = 0;
     }
-
 }
