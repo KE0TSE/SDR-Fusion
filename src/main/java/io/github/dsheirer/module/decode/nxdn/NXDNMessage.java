@@ -165,7 +165,7 @@ public abstract class NXDNMessage implements IMessage
         StringBuilder sb = new StringBuilder();
         if(!isValid())
         {
-            sb.append("[CRC-ERROR] ");
+            sb.append(getInvalidPrefix());
         }
         sb.append(getLICH().getRFChannel().name());
         if(hasRAN())
@@ -174,6 +174,11 @@ public abstract class NXDNMessage implements IMessage
         }
         sb.append(" ");
         return sb;
+    }
+
+    protected String getInvalidPrefix()
+    {
+        return "[CRC-ERROR] ";
     }
 
     public boolean hasRAN()

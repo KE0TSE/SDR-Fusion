@@ -81,7 +81,7 @@ public class NXDNDecoder extends FeedbackDecoder implements IByteBufferProvider,
         mConfig = config;
         mMessageProcessor = new NXDNMessageProcessor(config);
         mMessageProcessor.setMessageListener(getMessageListener());
-        mMessageFramer = new NXDNMessageFramer(mMessageProcessor, config.getTransmissionMode());
+        mMessageFramer = new NXDNMessageFramer(mMessageProcessor, config.getTransmissionMode(), config.isConventional());
         mSymbolProcessor = new NXDNSymbolProcessor(mMessageFramer, this);
     }
 

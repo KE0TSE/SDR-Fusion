@@ -29,6 +29,7 @@ import io.github.dsheirer.module.decode.nxdn.layer2.SACCHFragment;
 import io.github.dsheirer.module.decode.nxdn.layer3.broadcast.IChannelInformationReceiver;
 import io.github.dsheirer.module.decode.nxdn.layer3.broadcast.Idle;
 import io.github.dsheirer.module.decode.nxdn.layer3.broadcast.SiteInformation;
+import io.github.dsheirer.module.decode.nxdn.layer3.call.Audio;
 import io.github.dsheirer.module.decode.nxdn.layer3.call.Disconnect;
 import io.github.dsheirer.module.decode.nxdn.layer3.call.IPacketHeader;
 import io.github.dsheirer.module.decode.nxdn.layer3.call.ShortDataInitializationVector;
@@ -57,6 +58,9 @@ public class NXDNMessageProcessor implements Listener<IMessage>
     private final PacketSequenceAssembler mPacketSequenceAssembler = new PacketSequenceAssembler();
     private final SACCHAssembler mSACCHAssembler = new SACCHAssembler();
     private final TalkerAliasAssembler mTalkerAliasAssembler;
+    private final int mVoiceWindowMillis;
+    private Audio mPendingVoice;
+    private NXDNMessage mConfirmedVoice;
     private Identifier mAliasSource;
     private Identifier mAliasTarget;
     private int mAliasRan = -1;
@@ -103,6 +107,9 @@ public class NXDNMessageProcessor implements Listener<IMessage>
         }
 
         mTalkerAliasAssembler = new TalkerAliasAssembler(configNXDN.getEncoding());
+        // One four-frame superframe. 9600 EHR may alternate voice and FACCH1 frames.
+        mVoiceWindowMillis = configNXDN.isConventional() && !configNXDN.getTransmissionMode().isTypeD() ?
+            4 * NXDNMessageFramer.FRAME_LENGTH * 1000 / configNXDN.getTransmissionMode().getSymbolRate() : 0;
     }
 
     /**
@@ -113,7 +120,13 @@ public class NXDNMessageProcessor implements Listener<IMessage>
     @Override
     public void receive(IMessage message)
     {
-        if(message instanceof SyncLossMessage) reset();
+        if(message instanceof SyncLossMessage)
+        {
+            long generation = mReceptionGeneration.get();
+            finishPendingVoice(false, generation);
+            if(generation != mReceptionGeneration.get()) return;
+            reset();
+        }
         receive(message, mReceptionGeneration.get());
     }
 
@@ -124,6 +137,11 @@ public class NXDNMessageProcessor implements Listener<IMessage>
 
         if(message != null && message.isValid())
         {
+            if(mVoiceWindowMillis > 0 && message instanceof NXDNMessage nxdn && !qualifyVoice(nxdn, generation))
+            {
+                return;
+            }
+
             //Capture channel access information from Site Information message
             if(message instanceof SiteInformation siteInformation)
             {
@@ -217,6 +235,77 @@ public class NXDNMessageProcessor implements Listener<IMessage>
         }
     }
 
+    /**
+     * Golay correction alone cannot distinguish voice from noise. A protected header admits voice immediately.
+     * For late entry, hold one SACCH-backed candidate until a second observation corroborates it. A damaged
+     * SACCH can accompany useful speech in an established transmission but cannot extend the confidence window.
+     */
+    private boolean qualifyVoice(NXDNMessage message, long generation)
+    {
+        if(message instanceof TransmissionRelease || message instanceof Disconnect || message instanceof Idle)
+        {
+            mConfirmedVoice = null;
+            finishPendingVoice(false, generation);
+        }
+        else if(message instanceof VoiceCall call)
+        {
+            // A new initial header starts a different transmission. Only a periodic header can confirm
+            // voice held for late entry. TS 1-A 6.4.1.1 requires all eight VCALL octets.
+            if(call.getMessage().size() >= 64)
+            {
+                mConfirmedVoice = call;
+                finishPendingVoice(call.getLICH().isSuperFrame() && matchesVoice(mPendingVoice, call, true), generation);
+            }
+        }
+        else if(message instanceof Audio audio)
+        {
+            boolean protectedVoice = audio.hasValidSACCH();
+            boolean pair = protectedVoice && matchesVoice(mPendingVoice, audio, true) &&
+                audio.getTimestamp() > mPendingVoice.getTimestamp();
+            boolean confirmed = pair || matchesVoice(mConfirmedVoice, audio, protectedVoice);
+            finishPendingVoice(pair, generation);
+            if(generation != mReceptionGeneration.get()) return false;
+
+            if(!confirmed)
+            {
+                mConfirmedVoice = null;
+                if(protectedVoice)
+                {
+                    mPendingVoice = audio;
+                    return false;
+                }
+                audio.setValid(false);
+            }
+            else if(protectedVoice)
+            {
+                mConfirmedVoice = audio;
+            }
+        }
+
+        return generation == mReceptionGeneration.get();
+    }
+
+    private boolean matchesVoice(NXDNMessage previous, NXDNMessage current, boolean checkRan)
+    {
+        if(previous == null) return false;
+        long elapsed = current.getTimestamp() - previous.getTimestamp();
+        return elapsed >= 0 && elapsed <= mVoiceWindowMillis &&
+            previous.getLICH().getRFChannel() == current.getLICH().getRFChannel() &&
+            previous.getLICH().getDirection() == current.getLICH().getDirection() &&
+            (!checkRan || previous.getRAN() == current.getRAN());
+    }
+
+    private void finishPendingVoice(boolean confirmed, long generation)
+    {
+        if(mPendingVoice != null)
+        {
+            Audio pending = mPendingVoice;
+            mPendingVoice = null;
+            pending.setValid(confirmed);
+            dispatch(pending, generation);
+        }
+    }
+
     private void resetTalkerAlias()
     {
         mTalkerAliasAssembler.reset();
@@ -231,6 +320,8 @@ public class NXDNMessageProcessor implements Listener<IMessage>
     public void reset()
     {
         mReceptionGeneration.incrementAndGet();
+        mConfirmedVoice = null;
+        mPendingVoice = null;
         resetTalkerAlias();
         mSACCHAssembler.reset();
     }

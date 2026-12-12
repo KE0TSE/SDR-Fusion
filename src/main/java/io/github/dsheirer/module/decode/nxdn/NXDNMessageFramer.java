@@ -41,15 +41,16 @@ import java.util.Arrays;
  */
 public class NXDNMessageFramer
 {
-    private static final int FRAME_LENGTH = 192;
+    static final int FRAME_LENGTH = 192;
     private static final int SYNC_LENGTH = 10;
     private static final int PAYLOAD_LENGTH = FRAME_LENGTH - SYNC_LENGTH;
     private static final int SYNC_DETECTION_BIT_ERROR_THRESHOLD = 8;
-    private final Dibit[] mDibitBuffer = new Dibit[192];
+    private final Dibit[] mDibitBuffer = new Dibit[FRAME_LENGTH];
     private final LICHTracker mLICHTracker;
     private final Listener<IMessage> mMessageListener;
     private final NXDNHardSyncDetector mHardSyncDetector = new NXDNHardSyncDetector();
     private final int mSymbolsPerSecond;
+    private final boolean mConventional;
     private final int mCoarseSyncLossThreshold;
     private boolean mSyncDetected = false;
     private int mDibitBufferPointer = 0;
@@ -64,6 +65,12 @@ public class NXDNMessageFramer
      */
     public NXDNMessageFramer(Listener<IMessage> messageListener, TransmissionMode transmissionMode)
     {
+        this(messageListener, transmissionMode, false);
+    }
+
+    NXDNMessageFramer(Listener<IMessage> messageListener, TransmissionMode transmissionMode, boolean conventional)
+    {
+        mConventional = conventional;
         mMessageListener = messageListener;
         mLICHTracker = new LICHTracker(transmissionMode);
         mSymbolsPerSecond = transmissionMode.getSymbolRate();
@@ -120,12 +127,12 @@ public class NXDNMessageFramer
             messageDibitPointer++;
         }
 
-        boolean validMessage = false;
-        Frame frame = new Frame(cbm, getTimestamp(), mLICHTracker);
+        Frame frame = new Frame(cbm, getTimestamp(), mLICHTracker, mConventional);
+        // Use the same physical-frame result for tracking feedback and RF quality.
+        boolean validMessage = !frame.getMessages().isEmpty() && frame.getMessages().getFirst().isRfFrameValid();
 
         for(NXDNMessage message: frame.getMessages())
         {
-            validMessage |= message.isValid();
             dispatch(message);
         }
 

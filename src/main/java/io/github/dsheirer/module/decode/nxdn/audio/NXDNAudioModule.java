@@ -161,7 +161,7 @@ public class NXDNAudioModule extends AmbeAudioModule
      */
     public void receive(IMessage message)
     {
-        if(message == null)
+        if(message == null || !message.isValid())
         {
             return;
         }
@@ -193,11 +193,6 @@ public class NXDNAudioModule extends AmbeAudioModule
                 }
             }
 
-            return;
-        }
-
-        if(!message.isValid())
-        {
             return;
         }
 
@@ -399,7 +394,7 @@ public class NXDNAudioModule extends AmbeAudioModule
      */
     private void skipMissingVoicePositions(Audio audio)
     {
-        if(!audio.hasSACCHFragment())
+        if(!audio.hasValidSACCH())
         {
             mPreviousSACCHStructure = null;
             return;

@@ -91,6 +91,11 @@ public class Frame
      */
     public Frame(CorrectedBinaryMessage message, long timestamp, LICHTracker tracker)
     {
+        this(message, timestamp, tracker, false);
+    }
+
+    public Frame(CorrectedBinaryMessage message, long timestamp, LICHTracker tracker, boolean conventional)
+    {
         message.xor(SCRAMBLE_SEQUENCE_LICH);
         boolean lichParityValid = checkLICHParity(message);
         int lichValue = message.getInt(LICH_FIELD);
@@ -259,16 +264,16 @@ public class Frame
             }
         }
 
-        assignRfFrameQuality(mMessages);
+        assignRfFrameQuality(mMessages, conventional);
     }
 
     /**
      * Assigns one aggregate quality result to exactly one message from this physical RF frame.  RCCH frames normally
      * produce one message, while traffic and Type-D frames can produce several independently protected messages.
-     * Matching the framer's existing synchronization rule, a frame is valid when any directly extracted payload is
-     * valid.
+     * Conventional SACCH voice needs independent signaling evidence. A recoverable vocoder payload by itself
+     * must not improve the RF quality estimate or steer the tracking loop.
      */
-    static void assignRfFrameQuality(List<NXDNMessage> messages)
+    static void assignRfFrameQuality(List<NXDNMessage> messages, boolean conventional)
     {
         if(messages == null || messages.isEmpty())
         {
@@ -280,7 +285,10 @@ public class Frame
 
         for(NXDNMessage message: messages)
         {
-            valid |= message.isValid();
+            if(!(conventional && message instanceof Audio audio && audio.hasSACCHFragment()))
+            {
+                valid |= message.isValid();
+            }
             correctedBitCount += Math.max(0, message.getMessage().getCorrectedBitCount());
         }
 

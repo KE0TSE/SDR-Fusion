@@ -72,6 +72,15 @@ class NXDNAudioModuleTest
     }
 
     @Test
+    void unconfirmedVoiceCannotOpenAudioActivity()
+    {
+        Audio candidate = audio(1_000L, LICH.RDCH_OUTBOUND_SUPER_VOICE_VOICE);
+        candidate.setValid(false);
+        mAudioModule.receive(candidate);
+        assertTrue(mEvents.isEmpty());
+    }
+
+    @Test
     void encryptedVoiceSignalingCompletesMetadataOnlyCallWithoutCodec()
     {
         mAudioModule.receive(encryptedVoiceCall(1_000L));

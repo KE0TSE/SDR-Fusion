@@ -239,7 +239,7 @@ public class NXDNCallSequenceRecorder extends MBECallSequenceRecorder
 
             if(frame == 0)
             {
-                if(audio.hasSACCHFragment())
+                if(audio.hasValidSACCH())
                 {
                     voiceFrame.setTag(audio.getSACCHFragment().getStructure().toString());
                 }
