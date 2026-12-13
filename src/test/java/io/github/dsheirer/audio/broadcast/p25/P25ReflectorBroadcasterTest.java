@@ -124,7 +124,7 @@ class P25ReflectorBroadcasterTest
             var one = voiceBits("751A1E8BFFF7BA782328B33789A23B9F833D");
             var two = voiceBits("6862E95DE2E82E83E3D981F9BE23B18EF004");
             var hex = HexFormat.of();
-            byte[] word1 = hex.parseHex("7FAC5FE5EBA4CEFE923858");
+            byte[] word1 = hex.parseHex("7FAC5FE5EBA4CFFE963858");
             byte[] word2 = hex.parseHex("040CFD7BFB7DF37B399E4C");
             now = System.currentTimeMillis();
             long start = System.nanoTime();

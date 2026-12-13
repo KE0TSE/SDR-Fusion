@@ -55,7 +55,7 @@ public class ImbeAdapter
         0x63A, 0x31D, 0x7B4, 0x3DA, 0x1ED, 0x6CC, 0x366, 0x1B3, 0x6E3, 0x54B, 0x49F, 0x475};
     private static final int[] HAMMING15_ENCODING = new int[]{
         0x400F, 0x200E, 0x100D, 0x080C, 0x040B, 0x020A, 0x0109, 0x0087, 0x0046, 0x0025, 0x0013};
-    private static final int[] MBELIB_HAMMING_GENERATOR = new int[]{0x7F08, 0x78E4, 0x66D2, 0x55B1};
+    private static final int[] HAMMING15_DATA_ERROR_MASKS = new int[16];
     private static final int[] GOLAY23_CODEWORDS = new int[4096];
     private static final int[] GOLAY23_ERROR_MASKS = createGolay23ErrorMasks();
     private static final int[] HAMMING15_CODEWORDS = new int[2048];
@@ -70,6 +70,13 @@ public class ImbeAdapter
         for(int data = 0; data < HAMMING15_CODEWORDS.length; data++)
         {
             HAMMING15_CODEWORDS[data] = encodeHamming15(data);
+        }
+
+        // TIA-102.BAAA-B §4.8 Table 4. Each generator row pairs one data bit with its four-bit syndrome.
+        // Zero and parity-only syndromes leave the data unchanged.
+        for(int row: HAMMING15_ENCODING)
+        {
+            HAMMING15_DATA_ERROR_MASKS[row & 0xF] = row >>> 4;
         }
     }
 
@@ -101,7 +108,7 @@ public class ImbeAdapter
 
         for(int block = 4; block < 7; block++)
         {
-            bitOffset = writePackedBits(packed, bitOffset, decodeMbelibHamming15(rowToCodeword(imbe[block], 15)), 11);
+            bitOffset = writePackedBits(packed, bitOffset, decodeHamming15(rowToCodeword(imbe[block], 15)), 11);
         }
 
         for(int bit = 6; bit >= 0; bit--)
@@ -325,21 +332,11 @@ public class ImbeAdapter
         return codeword & 0x7FFF;
     }
 
-    private static int decodeMbelibHamming15(int codeword)
+    private static int decodeHamming15(int codeword)
     {
-        int syndrome = 0;
-
-        for(int generator: MBELIB_HAMMING_GENERATOR)
-        {
-            syndrome = (syndrome << 1) | (Integer.bitCount(codeword & generator) & 0x01);
-        }
-
-        if(syndrome > 0)
-        {
-            codeword ^= 1 << (syndrome - 1);
-        }
-
-        return (codeword >> 4) & 0x07FF;
+        int data = codeword >>> 4;
+        int syndrome = (codeword ^ HAMMING15_CODEWORDS[data]) & 0xF;
+        return data ^ HAMMING15_DATA_ERROR_MASKS[syndrome];
     }
 
     private static void xorRandomizer(int[][] imbe)

@@ -28,8 +28,8 @@ public class Apco25AdpVoiceFrameDecryptorTest
 
         byte[] decrypted = decryptor.decrypt(hex("751A1E8BFFF7BA782328B33789A23B9F833D"));
 
-        assertEquals("6862E95DE2E82E83E3D981F9BE23B18EF004", hex(decrypted));
-        assertEquals("040CFD7BFB7DF37B399E4C", hex(ImbeAdapter.decode18ToPacked11(decrypted)));
+        assertEquals("6C42E85DE2E8269363D981F9BE23B18EE004", hex(decrypted));
+        assertEquals("040CFD7BFB7DF27B3D9E4C", hex(ImbeAdapter.decode18ToPacked11(decrypted)));
     }
 
     @Test
@@ -40,7 +40,7 @@ public class Apco25AdpVoiceFrameDecryptorTest
         decryptor.decrypt(hex("751A1E8BFFF7BA782328B33789A23B9F833D"));
         byte[] decrypted = decryptor.decrypt(hex("5CDA91995809CFEE48A627A8E29E399A464F"));
 
-        assertEquals("040CFD7BFB7DF37B2D9E44", hex(ImbeAdapter.decode18ToPacked11(decrypted)));
+        assertEquals("040CFD7BFB7DF27B2D9E44", hex(ImbeAdapter.decode18ToPacked11(decrypted)));
     }
 
     @Test
