@@ -53,6 +53,35 @@ class ChannelDefinitionCodecTest
     }
 
     @Test
+    void onlyNewNbfmChannelsUseTheRelaxedOpeningThreshold()
+    {
+        AliasListDefinition aliases = aliasList(7, AliasListFamily.NBFM);
+        List<Long> frequencies = List.of(154_325_000L);
+        for(String protocol: List.of("nbfm", "am"))
+        {
+            ChannelDefinition template = definition(protocol, aliases.getId(),
+                mRegistry.require(protocol).defaultSettings(), frequencies, false);
+            ChannelDefinition created = mCodec.fromChannel(mCodec.toChannel(template, aliases, null));
+            assertEquals(protocol.equals("nbfm") ? 0.16f : 0.10f, created.settings().get("squelch_noise_open"));
+            assertEquals(0.19f, created.settings().get("squelch_noise_close"));
+        }
+
+        for(float open: List.of(0.10f, 0.24f))
+        {
+            Channel saved = mCodec.toChannel(definition("nbfm", aliases.getId(),
+                Map.of("squelch_noise_open", open, "squelch_noise_close", 0.28f), frequencies, false), aliases, null);
+            Channel edited = mCodec.toChannel(definition("nbfm", aliases.getId(), Map.of(), frequencies, false),
+                aliases, saved);
+            for(Channel channel: List.of(edited, mCodec.cloneChannel(saved, aliases)))
+            {
+                Map<String,Object> settings = mCodec.fromChannel(channel).settings();
+                assertEquals(open, settings.get("squelch_noise_open"));
+                assertEquals(0.28f, settings.get("squelch_noise_close"));
+            }
+        }
+    }
+
+    @Test
     void p25PhaseOneRoundTripsThroughUiNeutralDefinition()
     {
         AliasListDefinition list = aliasList(19, AliasListFamily.P25);

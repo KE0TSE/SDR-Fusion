@@ -106,11 +106,19 @@ public final class ChannelProtocolRegistry
         return validateSettings(profile, submitted, Map.of());
     }
 
-    /** Prior settings preserve valid dormant preferences omitted by an editor when their dependency is disabled. */
+    /** Preserve omitted NBFM squelch thresholds and valid dormant preferences from the saved channel. */
     public Map<String,Object> validateSettings(Profile profile, Map<String,Object> submitted,
                                                Map<String,Object> previous)
     {
         Map<String,Object> normalized = new LinkedHashMap<>(profile.defaults());
+        if(profile.decoderType() == DecoderType.NBFM && previous != null)
+        {
+            // Keep the saved pair together on edits. Explicitly submitted thresholds still take precedence.
+            for(String key: Set.of("squelch_noise_open", "squelch_noise_close"))
+            {
+                if(previous.containsKey(key)) normalized.put(key, previous.get(key));
+            }
+        }
         if(submitted != null)
         {
             for(Map.Entry<String,Object> entry: submitted.entrySet())
