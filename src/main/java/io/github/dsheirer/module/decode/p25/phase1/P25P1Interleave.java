@@ -105,7 +105,7 @@ public class P25P1Interleave
 
         for(int dibit = 0; dibit < DATA_DEINTERLEAVE_DIBITS.length; dibit++)
         {
-            deinterleaved.set(DATA_DEINTERLEAVE_DIBITS[dibit], interleaved.get(dibit));
+            deinterleaved.set(DATA_DEINTERLEAVE_DIBITS[dibit], interleaved.get(dibit), interleaved.getReliability(dibit));
         }
 
         return deinterleaved;

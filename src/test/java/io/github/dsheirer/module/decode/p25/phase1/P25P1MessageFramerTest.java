@@ -43,6 +43,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
+import static io.github.dsheirer.module.decode.p25.phase1.P25P1TestEncoder.crc;
+import static io.github.dsheirer.module.decode.p25.phase1.P25P1TestEncoder.encodeHalfRate;
+import static io.github.dsheirer.module.decode.p25.phase1.P25P1TestEncoder.interleave;
+import static io.github.dsheirer.module.decode.p25.phase1.P25P1TestEncoder.nid;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -61,11 +65,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class P25P1MessageFramerTest
 {
-    private static final long BCH_GENERATOR = 0xCD930BDD3B2BL;
-    private static final long BCH_REMAINDER_MASK = (1L << 47) - 1;
-    private static final int[][] HALF_RATE_TRANSITIONS = {
-        {2, 12, 1, 15}, {14, 0, 13, 3}, {9, 7, 10, 4}, {5, 11, 6, 8}
-    };
     private static final int[][] THREE_QUARTER_RATE_TRANSITIONS = {
         {2, 13, 14, 1, 7, 8, 11, 4}, {14, 1, 7, 8, 11, 4, 2, 13},
         {10, 5, 6, 9, 15, 0, 3, 12}, {6, 9, 15, 0, 3, 12, 10, 5},
@@ -428,26 +427,6 @@ public class P25P1MessageFramerTest
     }
 
     /**
-     * 1/2 rate trellis encodes 96 data bits (48 dibits plus a flushing dibit) into 49 four-bit symbols (196 bits).
-     */
-    private static BinaryMessage encodeHalfRate(BinaryMessage data)
-    {
-        assertEquals(96, data.size());
-        BinaryMessage encoded = new BinaryMessage(BLOCK_BITS);
-        int state = 0;
-
-        for(int x = 0; x < 48; x++)
-        {
-            int input = data.getInt(x * 2, x * 2 + 1);
-            encoded.load(x * 4, 4, HALF_RATE_TRANSITIONS[state][input]);
-            state = input;
-        }
-
-        encoded.load(48 * 4, 4, HALF_RATE_TRANSITIONS[state][0]);
-        return encoded;
-    }
-
-    /**
      * 3/4 rate trellis encodes 144 data bits (48 tribits plus a flushing tribit) into 49 four-bit symbols (196 bits).
      */
     private static BinaryMessage encodeThreeQuarterRate(BinaryMessage data)
@@ -465,30 +444,6 @@ public class P25P1MessageFramerTest
 
         encoded.load(48 * 4, 4, THREE_QUARTER_RATE_TRANSITIONS[state][0]);
         return encoded;
-    }
-
-    /**
-     * Interleaves a 196-bit encoded block, the inverse of P25P1Interleave.deinterleaveChunk().
-     */
-    private static BinaryMessage interleave(BinaryMessage encoded)
-    {
-        BinaryMessage interleaved = new BinaryMessage(BLOCK_BITS);
-
-        int output = 0;
-        for(int column = 0; column < 4; column++)
-        {
-            for(int row = 0; row < 13; row++)
-            {
-                int nibble = row * 4 + column;
-                if(nibble < 49)
-                {
-                    interleaved.load(output, encoded.getSubMessage(nibble * 4, nibble * 4 + 4));
-                    output += 4;
-                }
-            }
-        }
-
-        return interleaved;
     }
 
     /**
@@ -695,21 +650,6 @@ public class P25P1MessageFramerTest
             () -> P25P1DataUnitID.getPDUElapsedDibitLength(128));
     }
 
-    private static int crc(BinaryMessage data, int width, int polynomial, int inversion)
-    {
-        int remainder = 0;
-        for(int bit = 0; bit < data.size(); bit++)
-        {
-            boolean feedback = ((remainder >>> (width - 1)) & 1) != (data.get(bit) ? 1 : 0);
-            remainder = (remainder << 1) & ((1 << width) - 1);
-            if(feedback)
-            {
-                remainder ^= polynomial;
-            }
-        }
-        return remainder ^ inversion;
-    }
-
     private static void appendPacketCrc(byte[] payload)
     {
         long crc = 0;
@@ -731,34 +671,4 @@ public class P25P1MessageFramerTest
             payload[payload.length - 4 + octet] = (byte)(crc >>> (24 - 8 * octet));
         }
     }
-
-    private static CorrectedBinaryMessage nid(int nac, int duidValue)
-    {
-        long information = ((long)((nac << 4) | duidValue)) << 47;
-        long remainder = information;
-
-        for(int bit = 62; bit >= 47; bit--)
-        {
-            if((remainder & (1L << bit)) != 0)
-            {
-                remainder ^= BCH_GENERATOR << (bit - 47);
-            }
-        }
-
-        long codeword63 = information | (remainder & BCH_REMAINDER_MASK);
-        long parity = ((duidValue & 0x2) != 0) ^ ((duidValue & 0x1) != 0) ? 1 : 0;
-        long codeword64 = (codeword63 << 1) | parity;
-        CorrectedBinaryMessage message = new CorrectedBinaryMessage(64);
-
-        for(int bit = 0; bit < 64; bit++)
-        {
-            if(((codeword64 >>> (63 - bit)) & 1) == 1)
-            {
-                message.set(bit);
-            }
-        }
-
-        return message;
-    }
-
 }

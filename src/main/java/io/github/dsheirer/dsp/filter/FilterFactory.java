@@ -57,8 +57,11 @@ import io.github.dsheirer.dsp.window.WindowType;
 import io.github.dsheirer.vector.calibrate.CalibrationManager;
 import io.github.dsheirer.vector.calibrate.CalibrationType;
 import io.github.dsheirer.vector.calibrate.Implementation;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.math3.util.FastMath;
 import org.jtransforms.fft.FloatFFT_1D;
 import org.slf4j.Logger;
@@ -70,6 +73,7 @@ import org.slf4j.LoggerFactory;
 public class FilterFactory
 {
     private static final Logger mLog = LoggerFactory.getLogger(FilterFactory.class);
+    private static final Map<LowPassSpecification,float[]> REMEZ_LOW_PASS_FILTERS = new ConcurrentHashMap<>();
     private static final double PERFECT_RECONSTRUCTION_GAIN_AT_BAND_EDGE = -6.020599842071533; //decibel(0.5, 0.0)
     private static final double MARGIN_OF_ERROR = 0.0003;
     private static final String FREQUENCY_LABEL = "\tFrequency: ";
@@ -713,6 +717,123 @@ public class FilterFactory
         }
 
         return null;
+    }
+
+    /**
+     * Creates a low pass filter using the remez exchange design algorithm with 0.01 dB pass band and stop band ripple.
+     * See getRemezLowPass(double, double, double, double, double).
+     *
+     * @param sampleRate in Hertz
+     * @param passBandCutoff in Hertz
+     * @param stopBandStart in Hertz
+     * @return filter coefficients
+     * @throws IllegalStateException if the filter cannot be designed
+     */
+    public static float[] getRemezLowPass(double sampleRate, double passBandCutoff, double stopBandStart)
+    {
+        return getRemezLowPass(sampleRate, passBandCutoff, 0.01, stopBandStart, 0.01);
+    }
+
+    /**
+     * Creates a unity gain low pass filter using the remez exchange design algorithm.  Designed filters are cached and
+     * reused, since the design is computationally expensive and decoders request the same filters each time they start.
+     *
+     * @param sampleRate in Hertz
+     * @param passBandCutoff in Hertz
+     * @param passBandRipple in decibels
+     * @param stopBandStart in Hertz
+     * @param stopBandRipple in decibels
+     * @return filter coefficients, a copy that the caller can modify (ie RealFIRFilter reverses its coefficients)
+     * @throws IllegalStateException if the filter cannot be designed
+     */
+    public static float[] getRemezLowPass(double sampleRate, double passBandCutoff, double passBandRipple,
+                                          double stopBandStart, double stopBandRipple)
+    {
+        LowPassSpecification key = new LowPassSpecification(sampleRate, passBandCutoff, passBandRipple, stopBandStart,
+                stopBandRipple);
+
+        //Filter cache is shared across decoder instances that may be started from different threads
+        float[] coefficients = REMEZ_LOW_PASS_FILTERS.get(key);
+
+        if(coefficients == null)
+        {
+            FIRFilterSpecification specification = FIRFilterSpecification
+                    .lowPassBuilder()
+                    .sampleRate(sampleRate)
+                    .passBandCutoff(passBandCutoff)
+                    .passBandAmplitude(1.0).passBandRipple(passBandRipple)
+                    .stopBandAmplitude(0.0).stopBandStart(stopBandStart)
+                    .stopBandRipple(stopBandRipple).build();
+
+            try
+            {
+                coefficients = getTaps(specification);
+
+                if(coefficients != null)
+                {
+                    REMEZ_LOW_PASS_FILTERS.put(key, coefficients);
+                }
+            }
+            catch(Exception e) //FilterDesignException or runtime failures from the Remez designer
+            {
+                mLog.error("Error designing low pass filter for " + key, e);
+            }
+        }
+
+        if(coefficients == null)
+        {
+            throw new IllegalStateException("Unable to design low pass filter for " + key);
+        }
+
+        return Arrays.copyOf(coefficients, coefficients.length);
+    }
+
+    /**
+     * Remez low pass filter design parameters, used as the filter cache key.
+     */
+    private record LowPassSpecification(double sampleRate, double passBandCutoff, double passBandRipple,
+                                        double stopBandStart, double stopBandRipple)
+    {
+        @Override
+        public String toString()
+        {
+            return "sample rate [" + sampleRate + "] pass band [" + passBandCutoff + "] ripple [" + passBandRipple +
+                    "] stop band [" + stopBandStart + "] ripple [" + stopBandRipple + "]";
+        }
+    }
+
+    /**
+     * Designs a one symbol period integrator (moving sum) for the FM discriminator output of a differentially encoded
+     * QPSK (ie P25 LSM / CQPSK) signal.  The FM discriminator produces the phase change between consecutive samples,
+     * so summing one symbol period of the discriminator output produces the (unwrapped) phase change across the symbol
+     * period, which is the differential demodulation of the symbol: arg(x[n] * conj(x[n - samplesPerSymbol])), modulo
+     * 2 * PI.
+     *
+     * A fractional samples per symbol value is handled by weighting the final tap with the fractional remainder, which
+     * is equivalent to linearly interpolating the delayed (unwrapped) phase.
+     *
+     * @param samplesPerSymbol must be at least 1.0
+     * @return filter taps scaled to unity gain at DC so the output is in radians per sample, like the C4FM receive
+     * filter output.
+     */
+    public static float[] getDifferentialIntegrator(double samplesPerSymbol)
+    {
+        if(samplesPerSymbol < 1.0)
+        {
+            throw new IllegalArgumentException("Samples per symbol [" + samplesPerSymbol + "] must be at least 1.0");
+        }
+
+        int integral = (int)Math.floor(samplesPerSymbol);
+        double fractional = samplesPerSymbol - integral;
+        float[] taps = new float[fractional > 0.0 ? integral + 1 : integral];
+        Arrays.fill(taps, 0, integral, (float)(1.0 / samplesPerSymbol));
+
+        if(fractional > 0.0)
+        {
+            taps[integral] = (float)(fractional / samplesPerSymbol);
+        }
+
+        return taps;
     }
 
     /**

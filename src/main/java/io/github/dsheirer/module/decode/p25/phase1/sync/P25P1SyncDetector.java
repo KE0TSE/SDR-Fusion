@@ -19,18 +19,22 @@
 
 package io.github.dsheirer.module.decode.p25.phase1.sync;
 
+import io.github.dsheirer.dsp.c4fm.DibitSyncDetector;
 import io.github.dsheirer.dsp.symbol.Dibit;
 
 /**
  * Base implementation of P25 Phase 1 sync detector.
  */
-public abstract class P25P1SyncDetector
+public abstract class P25P1SyncDetector extends DibitSyncDetector
 {
+    //TIA-102.BAAA-B, section 7.3, Table 15. Expanded sequence in transmission order.
+    private static final int SYNC_LENGTH = 24;
     public static final long SYNC_MASK = 0xFFFFFFFFFFFFL;
     public static final long SYNC_PATTERN = 0x5575F5FF77FFL;
 
     protected P25P1SyncDetector()
     {
+        super(SYNC_PATTERN, SYNC_LENGTH);
     }
 
     /**
@@ -40,15 +44,7 @@ public abstract class P25P1SyncDetector
      */
     public static float[] syncPatternToSymbols()
     {
-        float[] symbols = new float[24];
-        Dibit[] dibits = syncPatternToDibits();
-
-        for(int x = 0; x < 24; x++)
-        {
-            symbols[x] = dibits[x].getIdealPhase();
-        }
-
-        return symbols;
+        return toSymbols(syncPatternToDibits());
     }
 
     /**
@@ -58,26 +54,6 @@ public abstract class P25P1SyncDetector
      */
     public static Dibit[] syncPatternToDibits()
     {
-        Dibit[] dibits = new Dibit[24];
-        long mask = 3;
-        long dibitValue;
-
-        for(int x = 0; x < 24; x++)
-        {
-            dibitValue = (SYNC_PATTERN & mask) >> (2 * x);
-
-            if(dibitValue == 1)
-            {
-                dibits[23 - x] = Dibit.D01_PLUS_3;
-            }
-            else
-            {
-                dibits[23 - x] = Dibit.D11_MINUS_3;
-            }
-
-            mask = mask << 2;
-        }
-
-        return dibits;
+        return toDibits(SYNC_PATTERN, SYNC_LENGTH);
     }
 }

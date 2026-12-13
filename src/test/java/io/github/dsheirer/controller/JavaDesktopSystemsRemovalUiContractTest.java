@@ -136,13 +136,18 @@ class JavaDesktopSystemsRemovalUiContractTest
         }
 
         String p25Lsm = Files.readString(Path.of(
-            "src/main/java/io/github/dsheirer/module/decode/p25/phase1/P25P1DemodulatorLSM.java"));
+            "src/main/java/io/github/dsheirer/module/decode/p25/phase1/P25P1DifferentialDemodulatorLSM.java"));
+        String symbolProcessor = Files.readString(Path.of(
+            "src/main/java/io/github/dsheirer/dsp/c4fm/C4FMSymbolProcessor.java"));
         String p25C4fm = Files.readString(Path.of(
             "src/main/java/io/github/dsheirer/module/decode/p25/phase1/P25P1DemodulatorC4FM.java"));
         String dmr = Files.readString(Path.of(
             "src/main/java/io/github/dsheirer/module/decode/dmr/DMRSoftSymbolProcessor.java"));
 
         assertFalse(p25Lsm.contains("SymbolViewer"));
+        assertFalse(symbolProcessor.contains("SymbolViewer"));
+        assertFalse(symbolProcessor.contains("SyncResultsViewer"));
+        assertFalse(symbolProcessor.contains("visualizeSyncDetect"));
         assertFalse(p25C4fm.contains("SyncResultsViewer"));
         assertFalse(p25C4fm.contains("visualizeSyncDetect"));
         assertFalse(dmr.contains("SyncResultsViewer"));

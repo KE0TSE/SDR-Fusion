@@ -39,7 +39,9 @@ import java.util.Arrays;
  * the sum of the absolute angular distances between the two observed demodulated phase angles and
  * the two ideal QPSK constellation phases prescribed by the transition's expected output symbol.
  * Angular distance is computed on the unit circle, wrapping at ±π, so the metric is bounded
- * and symmetric regardless of phase offset.</p>
+ * and symmetric regardless of phase offset. For LSM half-rate blocks with usable reliabilities,
+ * each angular distance is squared and weighted by the corresponding normalized reliability.
+ * Three-quarter-rate and unweighted blocks retain the absolute angular distance metric.</p>
  *
  * <p>This is an <em>unquantized</em> branch metric. Classical soft-decision Viterbi implementations
  * discretize the channel reliability information to 3 or 4 bits before decoding in order to use
@@ -100,7 +102,8 @@ public abstract class QPSKViterbiDecoder
     {
         int symbolCount = symbols.size() / 2;
         int stateCount = mTransitionMatrix.length;
-        DecodeContext context = new DecodeContext(symbolCount, stateCount);
+        double[] weights = mInputBitLength == 2 ? getWeights(symbols) : null;
+        DecodeContext context = new DecodeContext(symbolCount, stateCount, weights);
 
         Arrays.fill(context.previousMetrics, Double.POSITIVE_INFINITY);
         context.previousMetrics[0] = 0.0d;
@@ -140,7 +143,8 @@ public abstract class QPSKViterbiDecoder
     {
         for(int candidateInput = 0; candidateInput < stateCount; candidateInput++)
         {
-            double metric = baseMetric + getBranchMetric(previousStateIndex, candidateInput, symbolIndex, symbols);
+            double metric = baseMetric + getBranchMetric(previousStateIndex, candidateInput, symbolIndex, symbols,
+                context.weights);
 
             if(metric < context.nextMetrics[candidateInput])
             {
@@ -166,7 +170,7 @@ public abstract class QPSKViterbiDecoder
                 continue;
             }
 
-            double metric = baseMetric + getBranchMetric(previousStateIndex, 0, finalSymbolIndex, symbols);
+            double metric = baseMetric + getBranchMetric(previousStateIndex, 0, finalSymbolIndex, symbols, context.weights);
 
             if(metric < bestMetric)
             {
@@ -186,9 +190,11 @@ public abstract class QPSKViterbiDecoder
         private double[] nextMetrics;
         private final int[][] previousState;
         private final int[][] inputValue;
+        private final double[] weights;
 
-        private DecodeContext(int symbolCount, int stateCount)
+        private DecodeContext(int symbolCount, int stateCount, double[] weights)
         {
+            this.weights = weights;
             previousMetrics = new double[stateCount];
             nextMetrics = new double[stateCount];
             previousState = new int[symbolCount][stateCount];
@@ -200,7 +206,8 @@ public abstract class QPSKViterbiDecoder
      * Computes the branch metric as the sum of angular distances between observed symbol phase angles
      * and the ideal constellation phases for the expected output symbol of the candidate transition.
      */
-    private double getBranchMetric(int previousState, int candidateInput, int symbolIndex, SymbolMessage symbols)
+    private double getBranchMetric(int previousState, int candidateInput, int symbolIndex, SymbolMessage symbols,
+                                   double[] weights)
     {
         int expectedOutput = mTransitionMatrix[previousState][candidateInput];
         int dibitIndex = symbolIndex * 2;
@@ -208,8 +215,54 @@ public abstract class QPSKViterbiDecoder
         float secondObservedPhase = symbols.get(dibitIndex + 1);
         Dibit firstExpected = DIBITS[(expectedOutput >> 2) & 0x3];
         Dibit secondExpected = DIBITS[expectedOutput & 0x3];
-        return angularDistance(firstObservedPhase, firstExpected.getIdealPhase()) +
-            angularDistance(secondObservedPhase, secondExpected.getIdealPhase());
+        double errorFirst = angularDistance(firstObservedPhase, firstExpected.getIdealPhase());
+        double errorSecond = angularDistance(secondObservedPhase, secondExpected.getIdealPhase());
+
+        if(weights != null)
+        {
+            //Differential LSM errors wrap at +/- PI, so they need no further clipping.
+            return weights[dibitIndex] * errorFirst * errorFirst +
+                weights[dibitIndex + 1] * errorSecond * errorSecond;
+        }
+
+        return errorFirst + errorSecond;
+    }
+
+    /**
+     * Normalize symbol reliabilities to unity mean for the entire block. An incomplete or unusable block
+     * falls back to unweighted decoding. Zero weight is valid for an individual faded symbol.
+     */
+    private static double[] getWeights(SymbolMessage symbols)
+    {
+        double sum = 0.0;
+        int length = symbols.size();
+
+        for(int x = 0; x < length; x++)
+        {
+            float reliability = symbols.getReliability(x);
+
+            if(reliability < 0.0f || !Float.isFinite(reliability))
+            {
+                return null;
+            }
+
+            sum += reliability;
+        }
+
+        if(sum <= 0.0)
+        {
+            return null;
+        }
+
+        double scale = length / sum;
+        double[] weights = new double[length];
+
+        for(int x = 0; x < length; x++)
+        {
+            weights[x] = symbols.getReliability(x) * scale;
+        }
+
+        return weights;
     }
 
     /**

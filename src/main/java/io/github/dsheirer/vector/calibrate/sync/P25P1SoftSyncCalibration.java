@@ -46,7 +46,8 @@ public class P25P1SoftSyncCalibration extends Calibration
     private static final int BUFFER_SIZE = 2048;
     private static final int BENCHMARK_BATCH_SIZE = 2;
     private static final float DETECTION_THRESHOLD = 80.0f;
-    private static final float[] PRODUCTION_THRESHOLDS = {60.0f, DETECTION_THRESHOLD, 110.0f};
+    //Include the LSM acquisition threshold alongside the framer and C4FM decisions.
+    private static final float[] PRODUCTION_THRESHOLDS = {60.0f, 70.0f, DETECTION_THRESHOLD, 110.0f};
     private static final float ABSOLUTE_TOLERANCE = 1.0e-4f;
     private static final float RELATIVE_TOLERANCE = 2.0e-5f;
     private static final Duration WARMUP_DURATION = Duration.ofMillis(250);

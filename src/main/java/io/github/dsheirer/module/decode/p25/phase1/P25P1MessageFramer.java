@@ -21,6 +21,7 @@ package io.github.dsheirer.module.decode.p25.phase1;
 
 import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.bits.IntField;
+import io.github.dsheirer.dsp.c4fm.C4FMMessageFramer;
 import io.github.dsheirer.dsp.symbol.Dibit;
 import io.github.dsheirer.edac.bch.BCH_63_16_23_P25;
 import io.github.dsheirer.message.DroppedSamplesMessage;
@@ -48,7 +49,7 @@ import org.slf4j.LoggerFactory;
  * uncertain message to assemble and then we'll inspect before and after data unit IDs and the quantity of captured
  * dibits to make a best guess on what the assembled message represents.
  */
-public class P25P1MessageFramer
+public class P25P1MessageFramer extends C4FMMessageFramer
 {
     private static final Logger mLog = LoggerFactory.getLogger(P25P1MessageFramer.class);
     private static final int DIBIT_LENGTH_NID = 33; //32 dibits (64 bits) +1 status
@@ -127,6 +128,7 @@ public class P25P1MessageFramer
     /**
      * Externally triggered sync detection.
      */
+    @Override
     public void syncDetected()
     {
         //Only allow sync detection processing if we're not currently assembling a message
@@ -143,6 +145,25 @@ public class P25P1MessageFramer
      * @param symbol hard-sliced dibit decision
      */
     public boolean process(float symbolPhase, Dibit symbol)
+    {
+        return process(symbol, symbolPhase, Float.NaN);
+    }
+
+    @Override
+    public boolean process(Dibit symbol)
+    {
+        return process(symbol, symbol.getIdealPhase(), Float.NaN);
+    }
+
+    @Override
+    public boolean process(Dibit symbol, float symbolPhase)
+    {
+        return process(symbol, symbolPhase, Float.NaN);
+    }
+
+    /** Reliability is supplied by the LSM discriminator. Other sources retain unweighted decoding. */
+    @Override
+    public boolean process(Dibit symbol, float symbolPhase, float reliability)
     {
         boolean validNIDDetected = false;
 
@@ -195,12 +216,12 @@ public class P25P1MessageFramer
                 //If we still have an assembler, feed it the current dibit (e.g. TSBK and PDU continuation block assembly)
                 if(mMessageAssembler != null)
                 {
-                    mMessageAssembler.receive(symbolPhase, symbol);
+                    mMessageAssembler.receive(symbol, symbolPhase, reliability);
                 }
             }
             else
             {
-                mMessageAssembler.receive(symbolPhase, symbol);
+                mMessageAssembler.receive(symbol, symbolPhase, reliability);
             }
         }
         //Start a message assembler after ignoring 24x Sync, 32x NID, and 1x status dibits. Trigger assembler

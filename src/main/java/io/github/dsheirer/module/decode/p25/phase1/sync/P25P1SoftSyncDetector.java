@@ -19,18 +19,19 @@
 
 package io.github.dsheirer.module.decode.p25.phase1.sync;
 
+import io.github.dsheirer.dsp.c4fm.ISoftC4FMSyncDetector;
 import io.github.dsheirer.dsp.symbol.Dibit;
 import java.util.Arrays;
 
 /**
  * P25P1 Sync Detector.  Uses soft demodulated symbols to detect sync patterns in the demodulated symbol stream.
  */
-public abstract class P25P1SoftSyncDetector extends P25P1SyncDetector
+public abstract class P25P1SoftSyncDetector extends P25P1SyncDetector implements ISoftC4FMSyncDetector
 {
     protected static final float MAX_POSITIVE = Dibit.D01_PLUS_3.getIdealPhase();
     protected static final float MAX_NEGATIVE = Dibit.D11_MINUS_3.getIdealPhase();
     protected static final float[] SYNC_PATTERN_SYMBOLS = syncPatternToSymbols();
-    protected float[] mSymbols = new float[48]; //2x longer than 48-bit/24-dibit DMR sync patterns.
+    protected float[] mSymbols = new float[48]; //Two copies of the 24-dibit P25 sync window.
     protected int mSymbolPointer = 0;
 
     protected P25P1SoftSyncDetector()
@@ -40,6 +41,7 @@ public abstract class P25P1SoftSyncDetector extends P25P1SyncDetector
     /**
      * Resets this sync detector and flushes any stored soft symbols from the buffer.
      */
+    @Override
     public void reset()
     {
         Arrays.fill(mSymbols, 0.0f);
@@ -60,6 +62,7 @@ public abstract class P25P1SoftSyncDetector extends P25P1SyncDetector
      * @param dibitSymbol to process that represents the soft demodulated symbol value in phase angle/radians.
      * @return correlation score.
      */
+    @Override
     public float process(float dibitSymbol)
     {
         mSymbols[mSymbolPointer] = dibitSymbol;

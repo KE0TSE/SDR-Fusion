@@ -23,13 +23,13 @@ import java.util.Arrays;
 
 /**
  * Stores the raw demodulated symbol phase angles for an assembled P25 Phase 1 message, one
- * floating-point value per dibit position. These unquantized phase angles are used directly
- * as branch metric inputs to the unquantized Viterbi decoder, preserving full channel
- * reliability information without discretization.
+ * floating-point value per dibit position. When present, LSM symbol reliabilities travel with
+ * the phases through message assembly, block slicing and deinterleaving.
  */
 public class SymbolMessage
 {
     private float[] mSymbols;
+    private float[] mReliabilities;
     private int mPointer;
 
     public SymbolMessage(int dibitCount)
@@ -45,7 +45,13 @@ public class SymbolMessage
 
     public void add(float symbolPhase)
     {
-        mSymbols[mPointer++] = symbolPhase;
+        add(symbolPhase, Float.NaN);
+    }
+
+    public void add(float symbolPhase, float reliability)
+    {
+        set(mPointer, symbolPhase, reliability);
+        mPointer++;
     }
 
     public boolean isFull()
@@ -76,13 +82,44 @@ public class SymbolMessage
 
     public void set(int index, float value)
     {
+        set(index, value, Float.NaN);
+    }
+
+    public float getReliability(int index)
+    {
+        return mReliabilities == null ? Float.NaN : mReliabilities[index];
+    }
+
+    public void set(int index, float value, float reliability)
+    {
         mSymbols[index] = value;
+
+        //C4FM and hard-bit input carry no weights. Preserve missing LSM weights as NaN, distinct from a fade.
+        if(mReliabilities == null && !Float.isNaN(reliability))
+        {
+            mReliabilities = new float[mSymbols.length];
+            Arrays.fill(mReliabilities, Float.NaN);
+        }
+
+        if(mReliabilities != null)
+        {
+            mReliabilities[index] = reliability;
+        }
     }
 
     public void setSize(int dibitCount)
     {
         if(dibitCount != mSymbols.length)
         {
+            if(mReliabilities != null)
+            {
+                mReliabilities = Arrays.copyOf(mReliabilities, dibitCount);
+                if(dibitCount > mSymbols.length)
+                {
+                    Arrays.fill(mReliabilities, mSymbols.length, dibitCount, Float.NaN);
+                }
+            }
+
             mSymbols = Arrays.copyOf(mSymbols, dibitCount);
             mPointer = Math.min(mPointer, dibitCount);
         }
@@ -97,6 +134,15 @@ public class SymbolMessage
         int startDibit = Math.max(0, startBit / 2);
         int endDibit = Math.min(currentSize(), (endBit + 1) / 2);
         startDibit = Math.min(startDibit, endDibit);
-        return new SymbolMessage(Arrays.copyOfRange(mSymbols, startDibit, endDibit));
+        SymbolMessage block = new SymbolMessage(endDibit - startDibit);
+        System.arraycopy(mSymbols, startDibit, block.mSymbols, 0, block.size());
+        block.mPointer = block.size();
+
+        if(mReliabilities != null)
+        {
+            block.mReliabilities = Arrays.copyOfRange(mReliabilities, startDibit, endDibit);
+        }
+
+        return block;
     }
 }
