@@ -145,7 +145,7 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
       enabled:true,state:'CONNECTED',state_label:'Connected',queued:3,sent:128,aged_off:0,duplicate_rejected:4,errors:0,last_error:null,attention:false};
     const optionsData = {providers:[{id:provider,label:providerLabel,connection_test:true,fields}],sites:[]};
     if (provider === 'P25_REFLECTOR') {
-      const port = (key, label) => ({key, label, type:'number', minimum:1, maximum:65535});
+      const port = (key, label) => ({key, label, type:'number', minimum:1, maximum:65535, advanced:true});
       status.provider_label = 'Private P25 Reflector';
       definition.settings = {name:'County Dispatch', enabled:true, alias_list_id:7, channel_configuration_id:'north',
         port:40999, first_udp_port:41000, last_udp_port:41999};
@@ -204,7 +204,8 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
       if(suffix==='/options') return optionsData;
       if(provider==='P25_REFLECTOR' && suffix.startsWith('/templates/')) return {
         provider:suffix.split('/').at(-1), configured_credentials:[], settings:{
-          name:'', enabled:false, alias_list_id:0, channel_configuration_id:null, port:40999, first_udp_port:41000, last_udp_port:41999}
+          name:'', enabled:false, alias_list_id:0, channel_configuration_id:null,
+          port:empty?40999:40998, first_udp_port:empty?41000:42000, last_udp_port:empty?41999:42999}
       };
       if(suffix.startsWith('/templates/')) return {...structuredClone(definition),settings:{...definition.settings,name:'',enabled:false},configured_credentials:[]};
       if(suffix==='/test') return {success:true,message:'Connection accepted'};
@@ -234,10 +235,16 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
         return result;
       }
       if(options.method==='POST'||options.method==='PUT') {
+        if(window.streamingTest.portError) throw new Error(window.streamingTest.portError);
+        if (window.streamingTest.portConflict) {
+          window.streamingTest.portConflict = null;
+          status.state = 'CONNECTED';
+        }
         definition.settings={...definition.settings,...options.body.settings}; editRevision='destination-edit-2'; empty=false;
         return {edit_revision:editRevision,configuration_id:'destination'};
       }
-      if(suffix==='/destination') return {edit_revision:editRevision,destination:structuredClone(definition),status,references:structuredClone(window.streamingTest.references)};
+      if(suffix==='/destination') return {edit_revision:editRevision,destination:structuredClone(definition),
+        port_conflict:window.streamingTest.portConflict,status,references:structuredClone(window.streamingTest.references)};
       return {destinations:empty?[]:[status,{...status,configuration_id:'other',name:otherName,provider:'RADIORESOLVE',provider_label:'RadioResolve',state:'ERROR',state_label:'Network unavailable',queued:12,sent:842,duplicate_rejected:null,errors:1,last_error:'Network unavailable',attention:true}]};
     };
     const shell=node('main','content');
@@ -739,6 +746,8 @@ test('create a private P25 reflector without offering conventional channels to t
   await modal.locator('select[name="alias_list_id"]').selectOption('7');
   await expect(modal.locator('select[name="channel_configuration_id"] option')).toHaveText(['Choose…','North Ridge','Other source']);
   await provider.selectOption('P25_REFLECTOR');
+  await expect(modal.getByText('Suggested ports · HTTP 40999 · UDP 41000–41999')).toBeVisible();
+  await expect(modal.getByLabel('Directory HTTP port')).toBeHidden();
   await modal.getByLabel('Name', {exact:true}).fill('County Dispatch');
   await modal.locator('select[name="alias_list_id"]').selectOption('7');
   await modal.locator('select[name="channel_configuration_id"]').selectOption('north');
@@ -746,6 +755,55 @@ test('create a private P25 reflector without offering conventional channels to t
   await expect(modal.getByRole('button', {name:'Aliases',exact:true})).toBeEnabled();
   expect(await page.evaluate(() => window.streamingTest.calls.find(([,o])=>o.method==='POST')[1].body))
     .toEqual({provider:'P25_REFLECTOR', settings:{name:'County Dispatch', alias_list_id:7, channel_configuration_id:'north'}});
+});
+
+test('second P25 reflector shows the next ports and keeps a rejected manual override editable', async ({ page }) => {
+  await install(page, 'light', false, true, 60, 'P25_REFLECTOR');
+  await page.getByRole('button', {name:'Add destination',exact:true}).click();
+  const modal = page.getByRole('dialog');
+  await modal.getByLabel('Provider', {exact:true}).selectOption('P25_REFLECTOR');
+  await expect(modal.getByText('Suggested ports · HTTP 40998 · UDP 42000–42999')).toBeVisible();
+  await modal.getByLabel('Name', {exact:true}).fill('Transit');
+  await modal.getByText('Advanced settings', {exact:true}).click();
+  const port = modal.getByLabel('Directory HTTP port');
+  await expect(port).toHaveValue('40998');
+  await expect(modal.getByLabel('First UDP port')).toHaveValue('42000');
+  await expect(modal.getByLabel('Last UDP port')).toHaveValue('42999');
+  await port.fill('40999');
+  await page.evaluate(() => { window.streamingTest.portError = 'Directory HTTP port 40999 is reserved by “County Dispatch”. Choose different ports in Advanced settings.'; });
+  await modal.getByRole('button', {name:'Add destination',exact:true}).click();
+  await expect(modal.getByText(/reserved by “County Dispatch”/)).toBeInViewport({ratio:1});
+  await expect(port).toHaveValue('40999');
+  await test.info().attach('manual-port-conflict', {body:await modal.screenshot(), contentType:'image/png'});
+  await page.evaluate(() => { window.streamingTest.portError = null; });
+  await port.fill('40020');
+  await modal.getByRole('button', {name:'Add destination',exact:true}).click();
+  await expect(modal.locator('.ui-form-submit')).toBeHidden();
+  expect(await page.evaluate(() => window.streamingTest.calls.filter(([,o])=>o.method==='POST').at(-1)[1].body.settings))
+    .toEqual({name:'Transit',port:40020});
+});
+
+test('P25 reflector repair only changes the saved ports after review and save', async ({page}) => {
+  await page.setViewportSize({width:375,height:812});
+  await install(page, 'dark', false, true, 60, 'P25_REFLECTOR');
+  await page.evaluate(() => {
+    window.streamingTest.status.state = 'ERROR';
+    window.streamingTest.portConflict = {message:'Directory HTTP port 40999 is reserved by “Transit”.',
+      port:40998, first_udp_port:41000, last_udp_port:41999};
+  });
+  await page.getByRole('button', {name:'County Dispatch',exact:true}).click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByText(/reserved by “Transit”/)).toBeInViewport({ratio:1});
+  await test.info().attach('saved-port-conflict', {body:await modal.screenshot(), contentType:'image/png'});
+  await modal.getByRole('button', {name:'Use suggested ports'}).click();
+  await expect(modal.getByLabel('Directory HTTP port')).toHaveValue('40998');
+  await expect(modal.getByRole('button', {name:'Use suggested ports'})).toBeHidden();
+  await expect(modal.getByLabel('Directory HTTP port')).toBeInViewport();
+  expect(await page.evaluate(() => window.streamingTest.calls.some(([,o])=>o.method==='PUT'))).toBe(false);
+  await modal.getByRole('button', {name:'Save settings'}).click();
+  await expect(modal.getByText('Saved ports · HTTP 40998 · UDP 41000–41999')).toBeVisible();
+  expect(await page.evaluate(() => window.streamingTest.calls.find(([,o])=>o.method==='PUT')[1].body.settings))
+    .toEqual({port:40998});
 });
 
 for (const [theme, viewport] of [['light', {width:1440,height:1000}], ['dark', {width:320,height:740}]]) {

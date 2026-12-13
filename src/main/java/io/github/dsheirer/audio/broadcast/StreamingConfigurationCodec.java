@@ -199,9 +199,9 @@ public final class StreamingConfigurationCodec
         {
             fields.add(number("alias_list_id", "Alias List", "AliasListId", 1, 9007199254740991L, long.class, false));
             fields.add(text("channel_configuration_id", "P25 source", "ChannelConfigurationId", false));
-            fields.add(number("port", "Directory HTTP port", "Port", 1, 65535, int.class, false));
-            fields.add(number("first_udp_port", "First UDP port", "FirstUdpPort", 1, 65535, int.class, false));
-            fields.add(number("last_udp_port", "Last UDP port", "LastUdpPort", 1, 65535, int.class, false));
+            fields.add(number("port", "Directory HTTP port", "Port", 1, 65535, int.class, true));
+            fields.add(number("first_udp_port", "First UDP port", "FirstUdpPort", 1, 65535, int.class, true));
+            fields.add(number("last_udp_port", "Last UDP port", "LastUdpPort", 1, 65535, int.class, true));
             return List.copyOf(fields);
         }
         fields.add(text("host", "Server address", "Host", false));

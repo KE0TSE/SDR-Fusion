@@ -229,6 +229,8 @@ export function createStreamingWorkspace(deps) {
     const warning = feedback('', 'warning');
     const reflectorHelp = node('p', 'muted',
       'Only confirmed clear P25 Phase 1 group calls go live. The completed-call quality filter and “Stream as talkgroup” do not apply.');
+    const portCorrection = node('div', 'ui-editor-sections');
+    const reflectorPorts = node('div', 'ui-editor-sections');
     const isReflector = () => definition.provider === 'P25_REFLECTOR';
     const availableSites = () => (options.sites || []).filter(site => isReflector() ? site.p25 : !site.conventional);
     const aliasSearch = input('search');
@@ -311,6 +313,7 @@ export function createStreamingWorkspace(deps) {
           }, onError: (error, message) => {
             if (alive && error.name !== 'AbortError') {
               showError(localMessage, { message }); reload.hidden = error.code !== 'stale_revision';
+              localMessage.scrollIntoView({block: 'nearest'});
             }
           } });
       } catch (_) { /* The editor retains the draft and actionable feedback. */ }
@@ -385,8 +388,7 @@ export function createStreamingWorkspace(deps) {
           const configured = definition.configured_credentials.includes(field.key);
           control.placeholder = configured ? 'Leave blank to keep saved credential' : 'Enter credential';
           target.append(formField(field.label, control, configured ? 'Saved credential configured. Enter a value to replace it.' : 'Stored only on the receiver.'));
-        } else target.append(formField(field.label, control, isReflector() && field.key === 'port' ?
-          'The reflector uses the web server’s listening address without authentication. Restrict HTTP and UDP to your private network with a firewall.' :
+        } else target.append(formField(field.label, control,
           field.key === 'first_udp_port' ? 'Each talkgroup keeps its UDP port even after removal.' : ''));
       }
       control.name = field.key;
@@ -404,7 +406,29 @@ export function createStreamingWorkspace(deps) {
         settingsEdited();
       });
     }
-    function renderFields() {
+    function renderReflectorPorts(conflict) {
+      portCorrection.hidden = !conflict;
+      reflectorPorts.hidden = !isReflector();
+      if (!isReflector()) return;
+      const ports = values => `HTTP ${values.port} · UDP ${values.first_udp_port}–${values.last_udp_port}`;
+      reflectorPorts.replaceChildren(
+        node('strong', '', `${id ? 'Saved' : 'Suggested'} ports · ${ports(definition.settings)}`),
+        node('div', 'muted', 'The reflector uses the web server’s listening address without authentication. Restrict HTTP and UDP to your private network with a firewall.'));
+      if (conflict) {
+        const notice = feedback(`${conflict.message} Suggested ports · ${ports(conflict)}`, 'warning');
+        const use = button('Use suggested ports', () => {
+          for (const key of ['port', 'first_udp_port', 'last_udp_port']) {
+            if (conflict[key] !== definition.settings[key]) controls.get(key).value = String(conflict[key]);
+          }
+          advanced.open = true;
+          portCorrection.hidden = true;
+          settingsEdited();
+          advanced.scrollIntoView({block: 'nearest'});
+        });
+        portCorrection.replaceChildren(notice, use);
+      }
+    }
+    function renderFields(portConflict) {
       controls.clear(); fields.replaceChildren(); advancedFields.replaceChildren();
       const provider = options.providers.find(item => item.id === definition.provider);
       if (!provider) throw new Error('This provider cannot be edited.');
@@ -412,6 +436,7 @@ export function createStreamingWorkspace(deps) {
       if (definition.provider === 'RADIORESOLVE') fields.append(node('p', 'muted',
         'Delivery uses a durable queue: calls are kept for up to 24 hours, within a 2 GiB storage limit.'));
       reflectorHelp.hidden = !isReflector();
+      renderReflectorPorts(portConflict);
       aliasHelp.textContent = isReflector() ?
         'Each assigned talkgroup gets a live output and a private directory entry, even when idle. Choose individual talkgroups here or in the Alias Editor. Alias List defaults do not apply.' :
         'These are the same assignments shown in the Alias Editor. Only your explicit changes are saved, up to 500 per save.';
@@ -432,6 +457,7 @@ export function createStreamingWorkspace(deps) {
           if (value === '' && (!id || definition.settings[field.key] == null)) continue;
           value = Number(value);
           if (!Number.isSafeInteger(value) || value < field.minimum || value > field.maximum) {
+            if (field.advanced) advanced.open = true;
             control.focus(); throw new Error(`${field.label} is out of range`);
           }
         }
@@ -503,7 +529,7 @@ export function createStreamingWorkspace(deps) {
           if (!directoryField.parentNode) statusPanel.prepend(directoryField);
         } else directoryField.remove();
         if (row.state === 'ERROR') statusBody.append(feedback(
-          'Check that the directory and UDP ports are available, then restart the reflector in Settings.', 'warning'));
+          'Check that the directory and UDP ports are available in Advanced settings.', 'warning'));
         if (row.state === 'CONFIGURATION_ERROR') statusBody.append(feedback(
           'Choose an available P25 source and its Alias List in Settings.', 'warning'));
         if (talkgroups.length) {
@@ -545,7 +571,7 @@ export function createStreamingWorkspace(deps) {
           if (isReflector() && !assignmentDirty && definition.settings.alias_list_id !== current.destination.settings.alias_list_id) {
             aliasLoaded = false; aliasOffset = 0;
           }
-          definition = current.destination; editRevision = current.edit_revision; renderFields();
+          definition = current.destination; editRevision = current.edit_revision; renderFields(current.port_conflict);
           providerControl.disabled = true;
           if (tabs) tabs.querySelectorAll('button').forEach(control => { control.disabled = false; });
         }
@@ -590,7 +616,7 @@ export function createStreamingWorkspace(deps) {
         definition = await read(`/templates/${providerControl.value}`, requestOptions);
         if (alive) renderFields();
       }, 'Loading provider settings…'));
-      settingsPanel.append(formField('Provider', uiSelectFrame(providerControl)), reflectorHelp, fields, advanced, warning);
+      settingsPanel.append(formField('Provider', uiSelectFrame(providerControl)), portCorrection, reflectorHelp, fields, reflectorPorts, advanced, warning);
       tabs = uiSegmentedControl([{ value: 'settings', label: 'Settings' }, { value: 'aliases', label: 'Aliases' },
         { value: 'status', label: 'Status' }], initialTab, value => perform(() => switchTab(value)));
       tabs.setAttribute('aria-label', 'Streaming destination sections');
@@ -600,7 +626,7 @@ export function createStreamingWorkspace(deps) {
       markGuide(modal.dialog.querySelector('.modal-close'), 'destination-close');
       workflowBody.replaceChildren(tabs, settingsPanel, aliasesPanel, statusPanel, localMessage, reload);
       content.replaceChildren(workflowBody, footer);
-      renderFields();
+      renderFields(existing?.port_conflict);
       if (existing) drawStatus(existing.status);
       await switchTab(initialTab);
       if (alive && !disposed) editor = { modal, tabs, aliasesPanel, save, cancel };

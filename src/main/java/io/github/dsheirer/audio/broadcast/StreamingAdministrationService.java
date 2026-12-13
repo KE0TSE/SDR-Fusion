@@ -11,6 +11,7 @@ import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
 import io.github.dsheirer.audio.broadcast.broadcastify.*;
 import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.audio.broadcast.p25.P25ReflectorBroadcaster;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration.PortConflict;
 import io.github.dsheirer.configuration.ConfigurationManager;
 import io.github.dsheirer.configuration.ConfigurationEditVersion;
 import io.github.dsheirer.service.radioreference.RadioReferenceGateway.UserFeed;
@@ -36,7 +37,7 @@ public final class StreamingAdministrationService
                          P25ReflectorBroadcaster.Status reflector) {}
     public record Catalog(List<Status> destinations) {}
     public record Entry(String editRevision, StreamingConfigurationCodec.Definition destination, Status status,
-                        References references) {}
+                        References references, PortConflict portConflict) {}
     public record References(int aliases, List<ListReference> aliasLists) {}
     public record ListReference(long id, String name, boolean unmatched, boolean newAliases) {}
     public record Site(String configurationId, String name, long aliasListId, String aliasListName, boolean p25, boolean conventional) {}
@@ -81,18 +82,40 @@ public final class StreamingAdministrationService
             BroadcastConfiguration source = require(id);
             ConfiguredBroadcast configured = mConfigurationManager.getBroadcastModel().getConfiguredBroadcasts().stream()
                 .filter(item -> item.getBroadcastConfiguration() == source).findFirst().orElseThrow();
-            return new Entry(editRevision(source), StreamingConfigurationCodec.view(source), status(configured), references(id));
+            PortConflict conflict = source instanceof P25ReflectorConfiguration reflector &&
+                configured.getBroadcastState() == BroadcastState.ERROR ?
+                reflector.portConflict(mConfigurationManager.getBroadcastModel().getBroadcastConfigurations()) : null;
+            return new Entry(editRevision(source), StreamingConfigurationCodec.view(source), status(configured), references(id), conflict);
         }));
     }
 
     public StreamingConfigurationCodec.Definition template(String provider)
-    { return StreamingConfigurationCodec.view(StreamingConfigurationCodec.template(provider)); }
+    {
+        return admitted(() -> onConfigurationThread(() -> StreamingConfigurationCodec.view(newDestination(provider))));
+    }
+
+    /** Preview and create use the same defaults. Recompute on save in case another editor saved first. */
+    private BroadcastConfiguration newDestination(String provider)
+    {
+        var destination = StreamingConfigurationCodec.template(provider);
+        if(destination instanceof P25ReflectorConfiguration reflector)
+        {
+            var suggestion = reflector.portConflict(mConfigurationManager.getBroadcastModel().getBroadcastConfigurations());
+            if(suggestion != null)
+            {
+                reflector.setPort(suggestion.port());
+                reflector.setFirstUdpPort(suggestion.firstUdpPort());
+                reflector.setLastUdpPort(suggestion.lastUdpPort());
+            }
+        }
+        return destination;
+    }
 
     public Mutation save(String id, String provider, Map<String,Object> settings, String expectedEditRevision)
     {
         return admitted(() -> onConfigurationThread(() -> mConfigurationManager.applyConfigurationMutation(() ->
         {
-            BroadcastConfiguration original = id == null ? StreamingConfigurationCodec.template(provider) : require(id);
+            BroadcastConfiguration original = id == null ? newDestination(provider) : require(id);
             if(id != null) requireEditRevision(original, expectedEditRevision);
             if(!original.getBroadcastServerType().name().equals(provider))
                 throw new IllegalArgumentException("The provider of an existing destination cannot be changed");
@@ -238,11 +261,14 @@ public final class StreamingAdministrationService
 
     private void validateCandidate(BroadcastConfiguration candidate)
     {
-        if(mConfigurationManager.getBroadcastModel().getBroadcastConfigurations().stream().anyMatch(item ->
+        var destinations = mConfigurationManager.getBroadcastModel().getBroadcastConfigurations();
+        if(destinations.stream().anyMatch(item ->
             !item.getConfigurationId().equals(candidate.getConfigurationId()) && Objects.equals(item.getName(), candidate.getName())))
             throw new IllegalArgumentException("A destination with this name already exists");
         if(candidate instanceof P25ReflectorConfiguration reflector)
         {
+            var conflict = reflector.portConflict(destinations);
+            if(conflict != null) throw new IllegalArgumentException(conflict.message() + " Choose different ports in Advanced settings.");
             if(reflector.isEnabled() && !reflector.hasSource(mConfigurationManager.getChannelModel().getChannels()))
                 throw new IllegalArgumentException("Choose a local P25 source from the selected Alias List");
             reflector.setReservations(reflector.reserve(mConfigurationManager.createDetachedAliasConfigurationSnapshot()));

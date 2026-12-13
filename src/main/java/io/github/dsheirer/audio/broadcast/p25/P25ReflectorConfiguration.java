@@ -14,6 +14,7 @@ import io.github.dsheirer.module.decode.p25.phase1.DecodeConfigP25Conventional;
 import io.github.dsheirer.protocol.Protocol;
 import io.github.dsheirer.source.config.SourceConfigTuner;
 import io.github.dsheirer.source.config.SourceConfigTunerMultipleFrequency;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
@@ -22,15 +23,18 @@ import java.util.TreeMap;
 /** Saved listener settings. Only current explicit alias assignments activate reserved ports. */
 public final class P25ReflectorConfiguration extends BroadcastConfiguration
 {
+    private static final int DIRECTORY_PORT = 40999;
+    private static final int UDP_START = 41000;
+    private static final int UDP_BLOCK_SIZE = 1000;
     private long mAliasListId;
     private String mChannelConfigurationId;
-    private int mFirstUdpPort = 41000;
-    private int mLastUdpPort = 41999;
+    private int mFirstUdpPort = UDP_START;
+    private int mLastUdpPort = UDP_START + UDP_BLOCK_SIZE - 1;
     private Map<Integer,Integer> mReservations = Map.of();
 
     public P25ReflectorConfiguration()
     {
-        setPort(40999);
+        setPort(DIRECTORY_PORT);
     }
 
     @Override public BroadcastServerType getBroadcastServerType() { return BroadcastServerType.P25_REFLECTOR; }
@@ -53,6 +57,39 @@ public final class P25ReflectorConfiguration extends BroadcastConfiguration
     public void setLastUdpPort(int port) { mLastUdpPort = port; }
     public Map<Integer,Integer> getReservations() { return mReservations; }
     public void setReservations(Map<Integer,Integer> reservations) { mReservations = Map.copyOf(reservations); }
+
+    public record PortConflict(String message, int port, int firstUdpPort, int lastUdpPort) {}
+
+    /** Disabled destinations keep their ports. A saved conflict can be repaired without moving the other range. */
+    public PortConflict portConflict(Collection<BroadcastConfiguration> destinations)
+    {
+        BitSet http = new BitSet(), udpBlocks = new BitSet();
+        String directoryOwner = null, rangeOwner = null;
+        for(var destination: destinations)
+        {
+            if(!(destination instanceof P25ReflectorConfiguration other) ||
+                other.getConfigurationId().equals(getConfigurationId())) continue;
+            http.set(other.getPort());
+            udpBlocks.set(other.getFirstUdpPort() / UDP_BLOCK_SIZE, other.getLastUdpPort() / UDP_BLOCK_SIZE + 1);
+            if(other.getPort() == getPort()) directoryOwner = other.getName();
+            if(other.getFirstUdpPort() <= mLastUdpPort && other.getLastUdpPort() >= mFirstUdpPort)
+                rangeOwner = other.getName();
+        }
+        if(directoryOwner == null && rangeOwner == null) return null;
+
+        int port = directoryOwner == null ? getPort() : http.previousClearBit(DIRECTORY_PORT);
+        int first = mFirstUdpPort, last = mLastUdpPort;
+        if(rangeOwner != null)
+        {
+            first = udpBlocks.nextClearBit(UDP_START / UDP_BLOCK_SIZE) * UDP_BLOCK_SIZE;
+            last = first + UDP_BLOCK_SIZE - 1;
+            if(last > 65535)
+                throw new IllegalArgumentException("No free 1,000-port UDP range remains above 40999");
+        }
+        String message = directoryOwner != null ? "Directory HTTP port " + getPort() + " is reserved by “" + directoryOwner + "”." :
+            "The UDP range overlaps ports reserved by “" + rangeOwner + "”.";
+        return new PortConflict(message, port, first, last);
+    }
 
     public void validateListener()
     {

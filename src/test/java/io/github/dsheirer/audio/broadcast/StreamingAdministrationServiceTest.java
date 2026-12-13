@@ -319,6 +319,89 @@ class StreamingAdministrationServiceTest
         finally { manager.flushConfiguration();MyEventBus.getGlobalEventBus().unregister(manager.getChannelProcessingManager()); }
     }
 
+    @Test void reflectorDefaultsReservePortsAcrossEditsAndRestarts() throws Exception
+    {
+        Path root = temporary.resolve("reflector-ports");
+        SdrTrunkTestDatabase.create(SdrTrunkDatabasePath.getDatabasePath(root));
+        String provider = "P25_REFLECTOR";
+        String second;
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null);
+            var model = manager.getBroadcastModel())
+        {
+            manager.init();
+            var service = manager.getStreamingAdministrationService();
+            var fields = service.options().providers().stream().filter(p -> p.id().equals(provider)).findFirst().orElseThrow().fields();
+            assertEquals(List.of("port", "first_udp_port", "last_udp_port"),
+                fields.stream().filter(StreamingConfigurationCodec.Field::advanced).map(StreamingConfigurationCodec.Field::key).toList());
+            assertPorts(service.template(provider), 40999, 41000, 41999);
+            var first = service.save(null, provider, Map.of("name", "County"), null);
+            assertPorts(service.template(provider), 40998, 42000, 42999);
+            second = service.save(null, provider, Map.of("name", "Transit"), null).configurationId();
+            assertPorts(service.get(second).destination(), 40998, 42000, 42999);
+            service.save(second, provider, Map.of("name", "Metro"), service.get(second).editRevision());
+            assertPorts(service.template(provider), 40997, 43000, 43999);
+
+            var message = assertThrows(IllegalArgumentException.class, () ->
+                service.save(null, provider, Map.of("name", "Fire", "port", 40999), null)).getMessage();
+            assertTrue(message.contains("County") && message.contains("40999"));
+            var overlap = assertThrows(IllegalArgumentException.class, () ->
+                service.save(second, provider, Map.of("first_udp_port", 41999), service.get(second).editRevision()));
+            assertTrue(overlap.getMessage().contains("County") && overlap.getMessage().contains("UDP"));
+            service.delete(first.configurationId(), first.editRevision());
+            assertPorts(service.template(provider), 40999, 41000, 41999);
+            var custom = service.save(null, provider, Map.of("name", "Fire", "port", 39000,
+                "first_udp_port", 40900, "last_udp_port", 41000), null);
+            assertPorts(service.get(custom.configurationId()).destination(), 39000, 40900, 41000);
+            assertPorts(service.template(provider), 40999, 43000, 43999);
+        }
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null);
+            var model = manager.getBroadcastModel())
+        {
+            manager.init();
+            var service = manager.getStreamingAdministrationService();
+            assertPorts(service.get(second).destination(), 40998, 42000, 42999);
+            assertPorts(service.template(provider), 40999, 43000, 43999);
+        }
+    }
+
+    @Test void failedSecondReflectorOffersOnlyTheConflictingPortForRepair() throws Exception
+    {
+        Path root = temporary.resolve("duplicate-reflector");
+        SdrTrunkTestDatabase.create(SdrTrunkDatabasePath.getDatabasePath(root));
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null);
+            var model = manager.getBroadcastModel())
+        {
+            manager.init();
+            var service = manager.getStreamingAdministrationService();
+            String first = service.save(null, "P25_REFLECTOR", Map.of("name", "County"), null).configurationId();
+            String second = service.save(null, "P25_REFLECTOR", Map.of("name", "Transit"), null).configurationId();
+            // Reproduce a previously saved duplicate directory port without opening a socket.
+            var previous = model.getBroadcastConfiguration(second);
+            previous.setPort(40999);
+            previous.setEnabled(true);
+            attachCounterFixture(manager, second, 0);
+            model.getConfiguredBroadcasts().getLast().getAudioBroadcaster().setBroadcastState(BroadcastState.ERROR);
+            var entry = service.get(second);
+            assertPorts(entry.destination(), 40999, 42000, 42999);
+            assertNull(service.get(first).portConflict());
+            var suggestion = entry.portConflict();
+            assertTrue(suggestion.message().contains("County"));
+            assertEquals(40998, suggestion.port());
+            assertEquals(42000, suggestion.firstUdpPort());
+            assertEquals(42999, suggestion.lastUdpPort());
+            service.save(second, "P25_REFLECTOR", Map.of("enabled", false, "port", suggestion.port()), entry.editRevision());
+            assertPorts(service.get(second).destination(), 40998, 42000, 42999);
+            assertPorts(service.get(first).destination(), 40999, 41000, 41999);
+        }
+    }
+
+    private static void assertPorts(StreamingConfigurationCodec.Definition definition, int directory, int first, int last)
+    {
+        assertEquals(directory, definition.settings().get("port"));
+        assertEquals(first, definition.settings().get("first_udp_port"));
+        assertEquals(last, definition.settings().get("last_udp_port"));
+    }
+
     @Test void reflectorPortsFollowTheSameAliasesAcrossEditorsAndRestarts() throws Exception
     {
         Path root = temporary.resolve("reflector");
