@@ -11,7 +11,8 @@ const chapters = [
   ['web-diagnostic-log', 'Web server log', /Diagnostic logging/], ['support', 'Report a problem', /Information for support/],
   ['remote-support', 'Remote Support', /Allow remote support/], ['call-matching', 'Call matching', /Regional Fire/],
   ['tuner-allocation', 'Tuner allocation', /RTL-SDR 1/], ['recordings', 'Recording settings', /Managed/],
-  ['audio-quality', 'Audio quality', /Tone detection/], ['transcription', 'Transcription', /Transcription progress/],
+  ['audio-quality', 'Audio quality', /Tone detection/], ['streaming', 'Streaming', /Individual Talkgroups/],
+  ['transcription', 'Transcription', /Transcription progress/],
   ['notifications', 'Notifications', /Email \(SMTP\)/], ['activity', 'Activity settings', /Save activity summaries/],
   ['retained-statistics', 'Saved data cleanup', /Choose data/], ['remote-links', 'Remote Links', /Field receiver/],
   ['protocol-p25', 'P25 band plans', /County P25/], ['display', 'Display settings', /Live timing/],
@@ -166,6 +167,22 @@ test('Administration guide preserves an unsaved Live timing draft and normal sav
   await expect(field).toHaveValue('3250');
   await expect(save).toBeEnabled();
   // The initial real Display settings reads are allowed; the tour adds none.
+  expectNoSampleEffects(state);
+});
+
+test('Streaming chapter shows sample patch routing and restores the unsaved selection', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const state = await installAdministration(page, { tab: 'streaming', replay: false });
+  const routing = page.locator('[data-preference="patch_group_streaming_option"] select');
+  await routing.selectOption('TALKGROUPS');
+  await page.locator('#page-guide-button').click();
+  await expect(guide(page).getByRole('button', { name: 'Streaming', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await openPurpose(page, 'streaming', 'Streaming');
+  await expectLitPanel(page, 'streaming');
+  await expect(routing).toHaveValue('PATCH_GROUP');
+  await guide(page).getByRole('button', { name: 'Finish', exact: true }).click();
+  await expect(guide(page)).toHaveCount(0);
+  await expect(routing).toHaveValue('TALKGROUPS');
   expectNoSampleEffects(state);
 });
 

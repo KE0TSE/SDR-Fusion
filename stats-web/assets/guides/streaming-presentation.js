@@ -47,21 +47,9 @@ const aliases = [
   { id: 910003, name: 'Police Department', identifier: '2001', alias_list_id: 900002,
     alias_list_name: 'City P25', assigned: true }
 ];
-const operational = { revision: 'c'.repeat(64), settings: {
-  patch_group_streaming_option: 'PATCH_GROUP', audio_record_format: 'MP3', mp3_setting: 'CBR_16',
-  mp3_input_audio_format: 'SR_16000', stats_logging_enabled: true,
-  stats_detailed_history_enabled: true, stats_logging_retention_days: 30
-}, options: {
-  patch_group_streaming_options: [{ value: 'PATCH_GROUP', label: 'Patch Group' },
-    { value: 'TALKGROUPS', label: 'Individual Talkgroups' }],
-  audio_record_formats: [{ value: 'MP3', label: 'MP3' }, { value: 'WAVE', label: 'WAV' }],
-  mp3_settings: [{ value: 'CBR_16', label: '16 kbps' }],
-  mp3_input_audio_formats_by_setting: { CBR_16: [{ value: 'SR_16000', label: '16 kHz' }] },
-  minimum_stats_logging_retention_days: 1, maximum_stats_logging_retention_days: 365
-} };
 
 export function createStreamingGuideData({ signal } = {}) {
-  const destinations = copy(rows), assignments = copy(aliases), preferences = copy(operational), requests = [];
+  const destinations = copy(rows), assignments = copy(aliases), requests = [];
   let assignmentRevision = 'd'.repeat(64);
   const checkAbort = requestSignal => {
     if (signal?.aborted || requestSignal?.aborted) throw new DOMException('The tour was closed.', 'AbortError');
@@ -76,7 +64,6 @@ export function createStreamingGuideData({ signal } = {}) {
     if (method === 'GET' && url.pathname === '/api/v1/admin/radioreference') {
       return { account: { state: 'VALID_PREMIUM' } };
     }
-    if (method === 'GET' && url.pathname === '/api/v1/admin/operational-preferences') return copy(preferences);
     if (method === 'GET' && local === '') return { destinations: copy(destinations) };
     if (method === 'GET' && local === '/options') return { providers: copy(providers), sites: [] };
     if (method === 'GET' && local?.startsWith('/templates/')) {
@@ -117,18 +104,5 @@ export function createStreamingGuideData({ signal } = {}) {
     ] };
     throw new Error(`Unsupported Streaming example request: ${method} ${url.pathname}`);
   };
-  const requestOperationalPreference = async (method = 'GET', preference = '', value, revision = '') => {
-    checkAbort();
-    if (method === 'GET' && !preference) return requestJson('/api/v1/admin/operational-preferences');
-    if (method === 'PUT' && preference === 'patch_group_streaming_option' &&
-        revision === preferences.revision && preferences.options.patch_group_streaming_options
-          .some(option => option.value === value)) {
-      requests.push({ path: `/api/v1/admin/operational-preferences/${preference}`, method, body: { value } });
-      preferences.settings.patch_group_streaming_option = value;
-      preferences.revision = 'b'.repeat(64);
-      return copy(preferences);
-    }
-    throw new Error('Unsupported Streaming example preference request.');
-  };
-  return { requestJson, requestOperationalPreference, requests };
+  return { requestJson, requests };
 }

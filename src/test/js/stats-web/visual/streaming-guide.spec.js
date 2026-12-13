@@ -11,7 +11,7 @@ const guide = page => page.locator('.ui-setup-guide[data-guide-id="streaming"]')
 const memoryKey = 'sdrtrunk-vce-guide:v1:fixture-admin:account-1-100:streaming:3';
 const steps = ['destinations', 'add-button', 'provider', 'add-cancel', 'feeds-button', 'feeds',
   'feeds-close', 'manage-button', 'sections', 'aliases-button', 'assign-alias', 'save-assignments',
-  'status-button', 'delivery', 'recovery', 'destination-close', 'patch-routing'].map(id => ({ id,
+  'status-button', 'delivery', 'recovery', 'destination-close'].map(id => ({ id,
   targets: id === 'recovery' ? ['st-recovery-state', 'st-recovery-error'] : [`st-${id}`] }));
 const dialogSelector = '.streaming-editor-modal, .streaming-feeds-modal';
 const nonGuideStorage = page => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
@@ -127,7 +127,7 @@ async function surfaceSignature(dialog) {
   });
 }
 
-test('Streaming sample controls cannot save, connect, add feeds, change assignments, or patch preferences', async ({ page }) => {
+test('Streaming sample controls cannot save, connect, add feeds, or change assignments', async ({ page }) => {
   const { fixture, requests } = await openStreaming(page);
   await startTour(page);
   const routeBefore = page.url(), preferencesBefore = await nonGuideStorage(page);

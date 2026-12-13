@@ -102,10 +102,10 @@ async function checkGuides(assetsRoot) {
   const targetNames = (step) => step.targets().map(({ selector }) => /data-guide-target="([^"]+)"/.exec(selector)[1]);
   const targetDocument = { querySelectorAll: selector => [{ selector }] };
   const { administrationSections, adminSectionForStep } = await load('guides/pages/admin.js');
-  assert.equal(administrationSections.length, 19);
+  assert.equal(administrationSections.length, 20);
   assert.equal(administrationSections[0].id, 'computer', 'Computer and version leads Status & support.');
   const adminOverview = createGuideDefinition('admin').steps[0];
-  assert.equal(adminOverview.choices.length, 19, 'The common Administration overview offers every section.');
+  assert.equal(adminOverview.choices.length, 20, 'The common Administration overview offers every section.');
   assert.equal(adminOverview.choices[0].label, 'Computer & version');
   for (const chapter of administrationSections) {
     const guide = createGuideDefinition('admin', { documentValue: targetDocument, adminTab: chapter.id,
@@ -421,7 +421,7 @@ async function checkGuides(assetsRoot) {
   const streamingSections = ['overview', 'destinations', 'add-button', 'provider', 'add-cancel',
     'feeds-button', 'feeds', 'feeds-close', 'manage-button', 'sections', 'aliases-button',
     'assign-alias', 'save-assignments', 'status-button', 'delivery', 'recovery',
-    'destination-close', 'patch-routing'];
+    'destination-close'];
   assert.deepEqual(streamingTour.steps.map(step => step.id), streamingSections,
     'Streaming follows destination creation, feed lookup, assignment and delivery through visible opening and return actions.');
   const streamingStop = id => streamingTour.steps.find(step => step.id === id);
@@ -443,7 +443,7 @@ async function checkGuides(assetsRoot) {
   }
   for (const [opener, destination] of [['add-button', 'provider'], ['feeds-button', 'feeds'],
     ['manage-button', 'sections'], ['aliases-button', 'assign-alias'], ['status-button', 'delivery'],
-    ['add-cancel', 'feeds-button'], ['feeds-close', 'manage-button'], ['destination-close', 'patch-routing']]) {
+    ['add-cancel', 'feeds-button'], ['feeds-close', 'manage-button']]) {
     assert.deepEqual(targetNames(streamingStop(opener)), [`st-${opener}`],
       `${opener} spotlights its own actual opening or return action.`);
     assert.equal(streamingTour.steps.indexOf(streamingStop(opener)) + 1,
@@ -454,10 +454,10 @@ async function checkGuides(assetsRoot) {
   const streamingOnly = createGuideDefinition('streaming', {
     canView: view => view === 'streaming', canAccess: () => false
   });
-  const adminStreamingSections = ['feeds-button', 'feeds', 'feeds-close', 'patch-routing'];
+  const adminStreamingSections = ['feeds-button', 'feeds', 'feeds-close'];
   assert.deepEqual(streamingOnly.steps.map(step => step.id),
     streamingSections.filter(id => !adminStreamingSections.includes(id)),
-    'An account with only Streaming access keeps destination workflows while omitting administration-only feed and patch controls.');
+    'An account with only Streaming access keeps destination workflows while omitting administration-only feed controls.');
   assert.equal(streamingOnly.steps.at(-1).id, 'destination-close');
   assert.equal(streamingOnly.steps.at(-1).nextLabel, 'Finish');
   assert.ok(streamingOnly.steps.slice(0, -1).every(step => step.nextLabel === undefined),
@@ -521,19 +521,12 @@ async function checkGuides(assetsRoot) {
   const sampleFeeds = await streamingData.requestJson(`${streamingApi}/feeds/refresh`, { method: 'POST' });
   assert.deepEqual(sampleFeeds.items.map(row => row.configured), [true, false],
     'The actual feed picker receives both an already-added feed and one ready to add.');
-  const samplePreferences = await streamingData.requestOperationalPreference();
-  await streamingData.requestOperationalPreference('PUT', 'patch_group_streaming_option', 'TALKGROUPS', samplePreferences.revision);
-  assert.equal((await streamingData.requestOperationalPreference()).settings.patch_group_streaming_option, 'TALKGROUPS');
-  assert.equal((await createStreamingGuideData().requestOperationalPreference()).settings.patch_group_streaming_option, 'PATCH_GROUP',
-    'Patch routing examples leave receiver preferences untouched.');
   await assert.rejects(streamingData.requestJson(`${streamingApi}/county-calls`, { method: 'DELETE' }),
     /Unsupported Streaming example request/, 'Unexpected sample operations fail locally.');
   const closedStreamingExamples = new AbortController();
   const abortableStreamingData = createStreamingGuideData({ signal: closedStreamingExamples.signal });
   closedStreamingExamples.abort();
   await assert.rejects(abortableStreamingData.requestJson(streamingApi), error => error.name === 'AbortError');
-  await assert.rejects(abortableStreamingData.requestOperationalPreference(), error => error.name === 'AbortError',
-    'Dismissed Streaming examples cannot continue a pending page or preference request.');
   const tunersTour = createGuideDefinition('tuners', {
     documentValue: targetDocument,
     preparePlayer: options => { prepared.push(['player', options]); return () => released.push('player'); },

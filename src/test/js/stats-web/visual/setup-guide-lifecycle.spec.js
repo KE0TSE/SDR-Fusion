@@ -464,7 +464,7 @@ for (const theme of ['light', 'dark']) {
     }, theme);
     const guide = page.locator('.ui-setup-guide');
     await expect(guide).toHaveClass(/ui-setup-guide--choices/);
-    await expect(guide.locator('[data-guide-choice]')).toHaveCount(19);
+    await expect(guide.locator('[data-guide-choice]')).toHaveCount(20);
     await expect(guide.locator('.ui-setup-guide-choice-group')).toHaveCount(7);
     await expect(guide.getByRole('button', { name: 'Receiver status', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.ui-setup-guide-highlight')).toHaveCount(0);
@@ -518,7 +518,7 @@ test('a chosen chapter starts with its purpose and Back returns to the common ov
   await expect(guide.locator('.ui-setup-guide-counter')).toHaveText('Step 1 of 2');
   await guide.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(guide).toHaveAttribute('data-guide-step', 'overview');
-  await expect(guide.locator('[data-guide-choice]')).toHaveCount(19);
+  await expect(guide.locator('[data-guide-choice]')).toHaveCount(20);
   await page.evaluate(() => window.guideHarness.presentation.close());
   expect(await page.evaluate(() => window.guideHarness.errors)).toEqual([]);
 });

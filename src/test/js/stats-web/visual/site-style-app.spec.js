@@ -45,6 +45,7 @@ const administration = [
   ['support', '.support-report-form', 'Prepare support report'],
   ['recordings', '.recordings-admin', 'Managed'],
   ['audio-quality', '.operational-preferences', 'MP3 encoding'],
+  ['streaming', '.operational-preferences', 'Patch-group routing'],
   ['transcription', '.recordings-admin', 'Transcription'],
   ['notifications', '.ui-settings-page', 'Email (SMTP)'],
   ['activity', '.operational-preferences', 'Saved activity'],
@@ -145,7 +146,7 @@ const additionalCases = [
 ];
 const cases = [...routes, ...administration, ...additionalCases];
 const operationalFields = {
-  streaming: ['patch_group_streaming_option'],
+  'admin-streaming': ['patch_group_streaming_option'],
   'admin-recordings': ['audio_record_format'],
   'admin-audio-quality': ['mp3_setting', 'mp3_input_audio_format'],
   'admin-activity': ['stats_logging_enabled', 'stats_detailed_history_enabled', 'stats_logging_retention_days']

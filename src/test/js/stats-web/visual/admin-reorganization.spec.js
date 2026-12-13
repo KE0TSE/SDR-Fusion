@@ -274,10 +274,10 @@ test('desktop administration navigation includes every grouped page and its icon
   const navigation = page.getByRole('navigation', { name: 'Administration sections' });
   const links = navigation.getByRole('link');
   await expect(links).toHaveText(['Computer & version', 'Receiver status', 'Application log', 'Web server log', 'Report a problem', 'Remote Support',
-    'Call matching', 'Tuner allocation', 'Recording settings', 'Audio quality', 'Transcription',
+    'Call matching', 'Tuner allocation', 'Recording settings', 'Audio quality', 'Streaming', 'Transcription',
     'Notifications', 'Activity settings', 'Saved data cleanup',
     'Remote Links', 'Encryption keys', 'P25 band plans', 'Display settings', 'Web accounts', 'Page access']);
-  await expect(links.locator('svg')).toHaveCount(20);
+  await expect(links.locator('svg')).toHaveCount(21);
   await expect(links.locator('svg:not([aria-hidden="true"])')).toHaveCount(0);
   for (const label of ['Status & support', 'Decisions engine', 'Audio & recordings', 'Alerts', 'Activity & storage',
     'Receiver configuration', 'Web interface']) {
@@ -1034,6 +1034,7 @@ test('new pages honor the original settings and recordings capabilities', async 
   const app = await openAdmin(page, 'audio-quality', ['admin-settings', 'admin-recordings']);
   const navigation = page.getByRole('navigation', { name: 'Administration sections' });
   await expect(navigation.getByRole('link', { name: 'Audio quality', exact: true })).toHaveCount(0);
+  await expect(navigation.getByRole('link', { name: 'Streaming', exact: true })).toHaveCount(0);
   await expect(navigation.getByRole('link', { name: 'Activity settings', exact: true })).toHaveCount(0);
   await expect(navigation.getByRole('link', { name: 'Display settings', exact: true })).toHaveCount(0);
   await expect(navigation.getByRole('link', { name: 'Recording settings', exact: true })).toHaveCount(0);
@@ -1042,27 +1043,80 @@ test('new pages honor the original settings and recordings capabilities', async 
   expect(app.requests).not.toContain('/api/v1/admin/recordings');
 });
 
-test('Manage Streaming owns patch-group routing and retains live destination status', async ({ page }) => {
+test('Audio quality links to the independent Streaming settings form', async ({ page }) => {
+  const app = await openAdmin(page, 'audio-quality', ['admin-streaming']);
+  await page.getByRole('link', { name: 'Streaming settings' }).click();
+  await expect(page).toHaveURL(/view=admin&tab=streaming$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Streaming', exact: true })).toBeVisible();
+  await expect(page.locator('.ui-settings-breadcrumb')).toHaveText('Administration › Audio & recordings');
+  await expect(page.locator('.admin-settings-tree [aria-current="page"]')).toHaveText('Streaming');
+  await expect.poll(() => preferenceIds(page)).toEqual(['patch_group_streaming_option']);
+  const routing = page.locator('form[data-preference="patch_group_streaming_option"]');
+  const choice = routing.getByRole('combobox', { name: 'Send each patch-group call as', exact: true });
+  const save = routing.getByRole('button', { name: 'Save', exact: true });
+  await expect(choice).toHaveValue('PATCH_GROUP');
+  await expect(choice).toHaveAccessibleDescription(/same audio/);
+  await expect(routing.locator('option')).toHaveText(['Patch Group', 'Individual Talkgroups']);
+  await expect(routing.locator('.settings-form-footer')).toBeHidden();
+  await choice.selectOption('TALKGROUPS');
+  await expect(routing.getByText('Unsaved changes')).toBeVisible();
+  await save.click();
+  await expect(save).toBeHidden();
+  expect(app.writes).toEqual([{ field: 'patch_group_streaming_option', value: 'TALKGROUPS',
+    revision: `"${'a'.repeat(64)}"` }]);
+  await choice.selectOption('PATCH_GROUP');
+  await page.getByRole('button', { name: 'Reload saved settings' }).click();
+  await expect(choice).toHaveValue('TALKGROUPS');
+  await expect(save).toBeHidden();
+  expect(app.requests).not.toContain('/api/v1/admin/streaming');
+  expect(app.writes).toHaveLength(1);
+});
+
+test('Streaming settings keep a failed draft available for retry', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const app = await openAdmin(page, 'streaming', [], { theme: 'dark', operationalErrorOnce: true });
+  const reload = page.getByRole('button', { name: 'Reload saved settings' });
+  await expect(page.getByText(/Settings temporarily unavailable/)).toBeVisible();
+  await reload.click();
+  const choice = page.getByRole('combobox', { name: 'Send each patch-group call as' });
+  await choice.selectOption('TALKGROUPS');
+  const failure = Promise.withResolvers();
+  await page.route('**/operational-preferences/patch_group_streaming_option', async route => {
+    await failure.promise;
+    await route.fulfill({ status: 503, json: { error: { message: 'Unable to save routing. Try again.' } } });
+  }, { times: 1 });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  await expect(choice).toBeDisabled();
+  await expect(reload).toBeDisabled();
+  await expect(save).toBeDisabled();
+  failure.resolve();
+  await expect(page.getByRole('alert').filter({ hasText: 'Unable to save routing.' })).toBeVisible();
+  await expect(choice).toHaveValue('TALKGROUPS');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await save.click();
+  await expect(save).toBeHidden();
+  await expect(page.getByText(/Unable to save routing/)).toHaveCount(0);
+  expect(app.writes).toHaveLength(1);
+});
+
+test('Manage Streaming shows live destination status without loading receiver settings', async ({ page }) => {
   const app = await openAdmin(page, null, [], { view: 'streaming' });
   await expect(page.getByRole('heading', { level: 1, name: 'Streaming', exact: true })).toBeVisible();
-  const routing = page.locator('form[data-preference="patch_group_streaming_option"]');
-  await expect(routing.locator('select')).toHaveValue('PATCH_GROUP');
-  await expect(routing.locator('option')).toHaveText(['Patch Group', 'Individual Talkgroups']);
   await expect(page.locator('.streaming-destination-card')).toContainText('County Calls');
   await expect(page.locator('.streaming-destination-card')).toContainText('Connected');
   await expect(page.locator('.streaming-destination-card')).toContainText('128');
   await expect(page.getByRole('button', { name: 'Add destination', exact: true })).toBeVisible();
-  await routing.locator('select').selectOption('TALKGROUPS');
-  await routing.getByRole('button', { name: 'Save', exact: true }).click();
-  expect(app.writes).toEqual([{ field: 'patch_group_streaming_option', value: 'TALKGROUPS',
-    revision: `"${'a'.repeat(64)}"` }]);
-  await expect(page.locator('.streaming-destination-card')).toContainText('Connected');
-  await expect(page.locator('form[data-preference]')).toHaveCount(1);
+  await expect(page.locator('.operational-preferences')).toHaveCount(0);
+  expect(app.requests).not.toContain('/api/v1/admin/operational-preferences');
 });
 
 test('streaming management does not broaden receiver settings access', async ({ page }) => {
   const app = await openAdmin(page, null, ['admin-settings'], { view: 'streaming' });
   await expect(page.locator('.streaming-destination-card')).toContainText('County Calls');
+  await page.goto('/app.html?view=admin&tab=streaming');
+  await expect(page.locator('.admin-settings-tree')).toBeVisible();
+  await expect(page).not.toHaveURL(/tab=streaming/);
   await expect(page.locator('form[data-preference="patch_group_streaming_option"]')).toHaveCount(0);
   expect(app.requests).not.toContain('/api/v1/admin/operational-preferences');
 });
@@ -1221,6 +1275,7 @@ test('P25 records and complete editor fit a 320 px mobile viewport', async ({ pa
 for (const [theme, viewport, size] of [['light', { width: 1440, height: 1000 }, 'desktop'], ['light', { width: 390, height: 844 }, 'mobile']]) {
   for (const [tab, title, field] of [
     ['audio-quality', 'Audio quality', 'mp3_setting'],
+    ['streaming', 'Streaming', 'patch_group_streaming_option'],
     ['activity', 'Activity settings', 'stats_logging_retention_days'],
     ['display', 'Display settings', null]
   ]) {

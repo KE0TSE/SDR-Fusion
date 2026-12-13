@@ -251,10 +251,16 @@ test('administration navigation becomes a complete compact picker on mobile', as
   await expect(select).toHaveValue('audio-quality');
   await expect(navigation.locator('.admin-settings-branch:visible')).toHaveCount(0);
   expect(await select.locator('option').evaluateAll((options) => options.map((option) => option.value)))
-    .toEqual(['computer', 'health', 'application-log', 'web-diagnostic-log', 'support', 'remote-support', 'call-matching', 'tuner-allocation', 'recordings', 'audio-quality', 'transcription',
+    .toEqual(['computer', 'health', 'application-log', 'web-diagnostic-log', 'support', 'remote-support', 'call-matching', 'tuner-allocation',
+      'recordings', 'audio-quality', 'streaming', 'transcription',
       'notifications',
       'activity', 'retained-statistics', 'remote-links', 'encryption-keys', 'protocol-p25', 'display', 'users', 'access']);
 
+  await select.selectOption('streaming');
+  await expect(page).toHaveURL(/view=admin&tab=streaming$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Streaming' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Send each patch-group call as', exact: true }))
+    .toHaveValue('PATCH_GROUP');
   await select.selectOption('support');
   await expect(page).toHaveURL(/view=admin&tab=support/);
   await expect(page.getByRole('heading', { level: 1, name: 'Report a problem' })).toBeVisible();

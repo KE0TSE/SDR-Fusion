@@ -4,7 +4,7 @@ import { definitions as routes } from '../core/routes.js?v=11';
 import { channelSetupSteps } from './pages/channel-setup.js?v=4';
 import { aliasesSteps } from './pages/aliases.js?v=3';
 import { radioReferenceSteps } from './pages/radioreference.js?v=3';
-import { streamingSteps } from './pages/streaming.js?v=4';
+import { streamingSteps } from './pages/streaming.js?v=5';
 import { tunersSteps } from './pages/tuners.js?v=8';
 import { spectrumSteps, spectrumOverviewPresentation } from './pages/tuner-spectrum.js?v=9';
 import { liveSteps, liveOverviewPresentation } from './pages/live.js?v=3';
@@ -14,7 +14,7 @@ import { recordingsSteps } from './pages/recordings.js?v=6';
 import { topicsSteps } from './pages/topics.js?v=1';
 import { mapSteps, mapOverviewPresentation } from './pages/map.js?v=1';
 import { networkVisualizerSteps, networkVisualizerOverviewPresentation } from './pages/network-visualizer.js?v=3';
-import { adminSteps, administrationChoices, selectedAdministrationSection } from './pages/admin.js?v=4';
+import { adminSteps, administrationChoices, selectedAdministrationSection } from './pages/admin.js?v=5';
 
 // Every page starts here. Register its step builder when the guide is ready;
 // placeholders are available through Help but never open automatically.

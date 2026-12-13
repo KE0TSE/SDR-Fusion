@@ -18,7 +18,7 @@ export function streamingSteps(documentValue, preparePlayer, preparePage, canVie
   const feedButton = documentValue?.querySelector?.('[data-guide-target="st-feeds-button"]');
   const administrationAvailable = typeof canAccess === 'function' ? canAccess('admin-settings') !== false :
     !feedButton || (!feedButton.disabled && !feedButton.hidden && !feedButton.closest?.('[hidden]'));
-  const administrationSteps = new Set(['feeds-button', 'feeds', 'feeds-close', 'patch-routing']);
+  const administrationSteps = new Set(['feeds-button', 'feeds', 'feeds-close']);
   const steps = [
     { id: 'destinations', title: 'Your destinations',
       paragraphs: ['A destination can bring together traffic from several Alias Lists. Each destination has its own connection and delivery totals.'] },
@@ -59,9 +59,7 @@ export function streamingSteps(documentValue, preparePlayer, preparePage, canVie
     { id: 'recovery', title: 'Follow recovery',
       paragraphs: ['Last error records the most recent problem. Watch the current state and delivery counts to follow recovery.'] },
     { id: 'destination-close', title: 'Return to your destinations',
-      paragraphs: ['Close this window to return to all destinations.'] },
-    { id: 'patch-routing', title: 'Identify patched conversations',
-      paragraphs: ['Choose whether patched conversations are identified by the patch ID or individual member talkgroup IDs.'] }
+      paragraphs: ['Close this window to return to all destinations.'] }
   ].filter(step => administrationAvailable || !administrationSteps.has(step.id));
   return steps.map((step, index) => {
     const focus = targets(documentValue, ...(step.id === 'recovery' ? ['recovery-state', 'recovery-error'] : [step.id]));

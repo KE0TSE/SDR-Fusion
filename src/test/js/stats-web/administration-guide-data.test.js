@@ -124,6 +124,7 @@ async function checkAdministrationGuideData(assetsRoot) {
       'call-matching': ['/api/v1/admin/call-matching'], 'tuner-allocation': ['/api/v1/admin/tuner-allocation', '/api/v1/channel-catalog'],
       recordings: ['/api/v1/admin/recordings/settings', '/api/v1/admin/recordings/status'],
       'audio-quality': ['/api/v1/admin/call-filtering', '/api/v1/admin/paging-tone-detection', '/api/v1/admin/operational-preferences'],
+      streaming: ['/api/v1/admin/operational-preferences'],
       transcription: ['/api/v1/admin/recordings/settings', '/api/v1/admin/recordings/status'],
       'notifications': ['/api/v1/admin/alerts/notifications'], activity: ['/api/v1/admin/operational-preferences'],
       'retained-statistics': ['/api/v1/admin/retained-statistics/sources'],
@@ -131,7 +132,7 @@ async function checkAdministrationGuideData(assetsRoot) {
       display: ['/api/v1/admin/receiver-settings', '/api/v1/admin/spectrum-snap-presets'],
       users: ['/api/v1/admin/users'], access: ['/api/v1/admin/access']
     };
-    assert.equal(Object.keys(pages).length, 19);
+    assert.equal(Object.keys(pages).length, 20);
     for (const [page, endpoints] of Object.entries(pages)) for (const endpoint of endpoints) {
       const response = await data.fetchDocument(endpoint);
       assert.equal(response.ok, true, `${page} can load its real renderer.`);
@@ -150,6 +151,8 @@ async function checkAdministrationGuideData(assetsRoot) {
     assert.equal(decodeRemoteSupport(await raw(data, '/api/v1/remote-support')).enabled, false);
     const operations = await raw(data, '/api/v1/admin/operational-preferences');
     assert.match(operations.revision, /^[a-f0-9]{64}$/);
+    assert.equal(operations.settings.patch_group_streaming_option, 'PATCH_GROUP');
+    assert.deepEqual(operations.options.patch_group_streaming_options.map(option => option.value), ['PATCH_GROUP', 'TALKGROUPS']);
     assert.equal(operations.settings.stats_logging_retention_days, 30);
     assert.equal(operations.settings.stats_detailed_history_enabled, true);
     const formatOptions = operations.options.mp3_input_audio_formats_by_setting[operations.settings.mp3_setting];

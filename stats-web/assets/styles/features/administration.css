@@ -316,11 +316,6 @@
   padding-top: var(--space-3);
 }
 
-.operational-preference-actions {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
 @media (max-width: 820px) {
   .operational-preferences-focused .operational-preference-card-wide .settings-card-body {
     grid-template-columns: minmax(0, 1fr);
@@ -368,9 +363,5 @@
 
   .admin-responsive-table tbody {
     padding: var(--space-3);
-  }
-
-  .operational-preference-actions button {
-    flex: 1 1 auto;
   }
 }

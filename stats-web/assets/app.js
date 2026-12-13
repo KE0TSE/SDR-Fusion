@@ -22,8 +22,8 @@ import { createActionWorkflow, actionFailureMessage } from './core/action-workfl
 import { createMySettingsWorkspace } from './features/my-settings.js?v=5';
 import { createStatusAlertControl, receiverHealthDisabledCodesForSave } from './core/preference-controls.js?v=1';
 import { patchElementTree, reconcileKeyedChildren } from './core/dom-reconcile.js?v=1';
-import { createGuideController } from './guides/controller.js?v=51';
-import { adminSectionForStep } from './guides/pages/admin.js?v=3';
+import { createGuideController } from './guides/controller.js?v=52';
+import { adminSectionForStep } from './guides/pages/admin.js?v=5';
 import { createGuideSampleData } from './guides/sample-data.js?v=2';
 import { getAliasesGuideData } from './guides/aliases-presentation.js?v=3';
 import { getScanListsGuideData } from './guides/scan-lists-data.js?v=5';
@@ -8387,7 +8387,7 @@ async function prepareAdministrationGuideSample(section, context) {
       support: '.support-report-form', 'remote-support': '[data-remote-support]',
       'call-matching': '.call-matching-workspace', 'tuner-allocation': '.tuner-allocation-workspace',
       recordings: '.recordings-mode-choices', 'audio-quality': '.operational-preference-card',
-      transcription: '.recordings-admin', notifications: '.ui-settings-page',
+      streaming: '.operational-preference-card', transcription: '.recordings-admin', notifications: '.ui-settings-page',
       activity: '.operational-preference-card', 'retained-statistics': '.retained-statistics-page',
       'remote-links': '.remote-links-page', 'protocol-p25': '.p25-overrides-workspace',
       display: '.receiver-settings', users: '.admin-account-grid', access: '.admin-access-gate'
@@ -8543,7 +8543,7 @@ async function prepareWorkspaceGuideSample(view, section, context) {
     ] : tuners ? [
       Promise.resolve(null), import('./guides/tuners-presentation.js?v=3')
     ] : streaming ? [
-      import('./features/streaming.js?v=21'), import('./guides/streaming-presentation.js?v=4')
+      import('./features/streaming.js?v=21'), import('./guides/streaming-presentation.js?v=5')
     ] : [
       import('./features/radioreference-import.js?v=43'), import('./guides/radioreference-presentation.js?v=1')
     ]);
@@ -8553,9 +8553,6 @@ async function prepareWorkspaceGuideSample(view, section, context) {
       ...(topics ? { deviceConnected: originalTopics?.getGuideState().deviceConnected === true } : {}),
       ...(scanner ? { directListenAllowed: directListenAllowed() } : {}) });
     if (spectrum || live || main || scanner || mapTour || visualizerTour) releases.push(() => sample.dispose());
-    if (streaming && typeof sample.requestOperationalPreference !== 'function') {
-      throw new Error('The Streaming guide settings could not be prepared.');
-    }
     const sampleRequest = async (...args) => {
       if (closed || context.signal.aborted) throw new DOMException('The guide example has closed.', 'AbortError');
       const value = await sample.requestJson(...args);
@@ -8579,7 +8576,6 @@ async function prepareWorkspaceGuideSample(view, section, context) {
       return table(rows, columns, emptyText, { ...options, controller, presentation: true });
     };
     let protectedRoots;
-    let routingHost = null;
     if (mapTour) {
       workspace = feature.createListenMap({ node, iconGlyph, iconButton,
         guideMode: true, signal: context.signal, fetchSnapshot: sample.fetchSnapshot,
@@ -8770,26 +8766,10 @@ async function prepareWorkspaceGuideSample(view, section, context) {
         confirmAction: async () => false,
         connectRadioReference: () => sampleRequest('/api/v1/admin/radioreference')
       }));
-      const surface = streamingPageSurface(workspace);
-      routingHost = surface.routingHost;
       workspace.element.dataset.guideExample = 'streaming';
-      content.replaceChildren(...surface.nodes);
-      protectedRoots = [routingHost, workspace.element];
+      content.replaceChildren(...streamingPageSurface(workspace));
+      protectedRoots = [workspace.element];
       await workspace.ready;
-      if (closed || !context.isCurrent()) { restore(); return restore; }
-      if (capabilityAllowed(ACCESS_CAPABILITIES.ADMIN_SETTINGS)) {
-        await renderAdminOperationalPreferences({ ...renderContext, signal: context.signal }, {
-          target: routingHost, fields: ['patch_group_streaming_option'], title: 'Patch-group routing',
-          requestPreference: async (...args) => {
-            if (closed || context.signal.aborted) throw new DOMException('The guide example has closed.', 'AbortError');
-            const value = await sample.requestOperationalPreference(...args);
-            if (closed || context.signal.aborted) throw new DOMException('The guide example has closed.', 'AbortError');
-            return value;
-          }
-        });
-        const patch = routingHost.querySelector('[data-preference="patch_group_streaming_option"] select');
-        if (patch) patch.dataset.guideTarget = 'st-patch-routing';
-      }
     } else {
       workspace = feature.createRadioReferenceImportWorkspace(radioReferenceWorkspaceDependencies({
         guideMode: true, requestJson: sampleRequest, localityCache: sample.localityCache,
@@ -8811,10 +8791,6 @@ async function prepareWorkspaceGuideSample(view, section, context) {
     const release = await workspace.prepareGuide(section, context);
     if (closed || !context.isCurrent()) { release?.(); restore(); return restore; }
     if (typeof release === 'function') releases.push(release);
-    if (streaming && section === 'patch-routing') {
-      routingHost?.querySelector('[data-guide-target="st-patch-routing"]')
-        ?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-    }
     const region = `${view}-workspace`;
     protectedRoots.forEach(root => releases.push(guideSampleData.register(region, () => {}, { root })));
     modals.filter(modal => modal.dialog.isConnected).forEach(modal => {
@@ -30632,7 +30608,8 @@ async function requestOperationalPreference(method = 'GET', field = '', value = 
   try { documentValue = await response.json(); } catch (_) { }
   if (!response.ok) {
     const failure = documentValue?.error && typeof documentValue.error === 'object' ? documentValue.error : null;
-    const error = new Error(failure?.message || 'The setting could not be saved. Reload the page and try again.');
+    const error = new Error(failure?.message || (method === 'GET' ?
+      'Settings could not be loaded. Reload saved settings to try again.' : 'The setting could not be saved. Try again.'));
     error.status = response.status;
     if (response.status === 409) {
       try { error.current = decodeOperationalPreferencesEnvelope(documentValue); } catch (_) { }
@@ -30643,13 +30620,12 @@ async function requestOperationalPreference(method = 'GET', field = '', value = 
 }
 
 async function renderAdminOperationalPreferences(renderContext = captureRenderContext(), options = {}) {
-  const requestPreference = options.requestPreference || administrationRequestDependencies(renderContext).requestPreference;
+  const { requestPreference } = administrationRequestDependencies(renderContext);
   const body = node('div', 'admin-section-body');
   const status = node('div', 'admin-form-message', 'Loading settings…');
   status.setAttribute('role', 'status');
   const reload = node('button', 'ui-button ui-button-secondary', 'Reload saved settings');
   reload.type = 'button';
-  reload.disabled = true;
   const workspace = options.fields ? node('div', 'operational-preferences operational-preferences-focused') :
     node('div', 'settings-page-form ui-settings-form operational-preferences');
   const lanes = node('div', 'operational-preference-lanes');
@@ -30663,7 +30639,6 @@ async function renderAdminOperationalPreferences(renderContext = captureRenderCo
   }
   (options.target || content).append(panel);
   let confirmed = null;
-  let saving = false;
   const drafts = new Map();
 
   const groups = [
@@ -30671,7 +30646,7 @@ async function renderAdminOperationalPreferences(renderContext = captureRenderCo
       description: 'A patch group joins two or more talkgroups for one conversation.', fields: [
       { id: 'patch_group_streaming_option', label: 'Send each patch-group call as', kind: 'select',
         options: 'patch_group_streaming_options',
-        detail: 'Individual Talkgroups may repeat the same audio.' }
+        detail: 'With Individual Talkgroups, the same audio can appear under different IDs on different streams.' }
     ] },
     { area: 'output', title: 'Call recordings',
       description: 'MP3 uses less storage; WAVE keeps uncompressed audio.', fields: [
@@ -30734,7 +30709,14 @@ async function renderAdminOperationalPreferences(renderContext = captureRenderCo
           }));
           if (draft !== current && !choices.some((choice) => choice.value === draft)) drafts.delete(field.id);
           input.value = drafts.has(field.id) ? drafts.get(field.id) : current;
-          form.append(formField(field.label, input, field.detail || ''));
+          const control = formField(field.label, input, detail);
+          if (detail) {
+            const help = control.querySelector('.ui-field-detail');
+            help.id = `${field.id}-help`;
+            input.setAttribute('aria-label', field.label);
+            input.setAttribute('aria-describedby', help.id);
+          }
+          form.append(control);
         } else if (field.kind === 'boolean') {
           const toggle = uiToggleField(field.label, draft, field.label, detail);
           input = toggle.querySelector('input');
@@ -30747,13 +30729,15 @@ async function renderAdminOperationalPreferences(renderContext = captureRenderCo
           input.min = String(confirmed.options.minimum_stats_logging_retention_days);
           input.max = String(confirmed.options.maximum_stats_logging_retention_days);
           input.value = String(draft);
-          form.append(formField(field.label, input, field.detail || ''));
+          form.append(formField(field.label, input, detail));
         }
         const save = node('button', 'ui-button ui-button-primary', 'Save');
         save.type = 'submit';
         const state = node('span', 'ui-form-state');
-        const actions = node('div', 'ui-action-row operational-preference-actions');
-        actions.append(state, save);
+        const actions = node('div', 'ui-settings-form-actions');
+        actions.append(save);
+        const footer = node('div', 'settings-form-footer');
+        footer.append(state, actions);
         const readValue = () => field.kind === 'boolean' ? input.checked :
           field.kind === 'number' ? Number(input.value) : input.value;
         const updateDraft = () => {
@@ -30764,52 +30748,45 @@ async function renderAdminOperationalPreferences(renderContext = captureRenderCo
           status.setAttribute('role', 'status');
         };
         input.addEventListener(field.kind === 'number' ? 'input' : 'change', updateDraft);
-        form.append(actions);
+        form.append(footer);
         const workflow = createFormWorkflow({ form, submit: save, feedback: state,
           ready: true, changed: () => readValue() !== current });
         workflow.showFeedback('status', readValue() !== current ? 'Unsaved changes' : '');
-        actions.hidden = save.hidden;
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
-          if (saving || save.disabled || !form.reportValidity()) return;
-          saving = true;
+          if (reload.disabled) return;
           reload.disabled = true;
+          status.textContent = '';
+          status.setAttribute('role', 'status');
           try {
-            await workflow.save(async () => {
+            const saved = await workflow.save(async () => {
               confirmed = await requestPreference('PUT', field.id, readValue(), confirmed.revision);
               drafts.delete(field.id);
               if (field.id === 'stats_logging_enabled' || field.id === 'stats_detailed_history_enabled') {
                 await loadStatus(true);
               }
             }, { onError: (error) => {
-              status.setAttribute('role', error.current ? 'status' : 'alert');
               if (error.current) {
                 confirmed = error.current;
                 drafts.clear();
                 status.textContent = 'These settings changed elsewhere. The saved settings were reloaded.';
-              } else {
-                status.textContent = error.message || 'The setting could not be saved. Reload the page and try again.';
+                renderFields();
               }
             } });
+            if (saved) renderFields();
           } finally {
-            saving = false;
             reload.disabled = false;
-            renderFields();
           }
         });
-        form.addEventListener('input', () => { actions.hidden = save.hidden; });
-        form.addEventListener('change', () => { actions.hidden = save.hidden; });
         return form;
       });
-      const card = options.fields ? section(options.title || group.title,
-        node('div', 'settings-card-body'), sectionActionHost(reload)) :
-        settingsCard(group.title, group.description, ...forms);
+      let card;
       if (options.fields) {
-        card.classList.add('ui-settings-panel');
-        const cardBody = card.querySelector('.settings-card-body');
+        const cardBody = node('div', 'settings-card-body ui-settings-form');
         if (group.description) cardBody.append(node('p', 'settings-card-description', group.description));
         cardBody.append(...forms);
-      }
+        card = section(options.title || group.title, cardBody, sectionActionHost(reload));
+      } else card = settingsCard(group.title, group.description, ...forms);
       card.classList.add('operational-preference-card');
       if (group.layout === 'wide') card.classList.add('operational-preference-card-wide');
       return { area: group.area, card };
@@ -30833,31 +30810,24 @@ async function renderAdminOperationalPreferences(renderContext = captureRenderCo
     panel.dispatchEvent(new Event('operational-preferences-rendered'));
   }
 
-  reload.addEventListener('click', async () => {
+  async function load() {
     reload.disabled = true;
     try {
       confirmed = await requestPreference();
+      if (!renderIsCurrent(renderContext)) return;
       drafts.clear();
       status.textContent = '';
+      status.setAttribute('role', 'status');
       renderFields();
     } catch (error) {
+      status.setAttribute('role', 'alert');
       status.textContent = error.message || 'These settings are unavailable. Reload the page and try again.';
     } finally {
       reload.disabled = false;
     }
-  });
-  try {
-    confirmed = await requestPreference();
-    if (!renderIsCurrent(renderContext)) return;
-    renderFields();
-    status.textContent = '';
-  } catch (error) {
-    if (renderIsCurrent(renderContext)) {
-      status.textContent = error.message || 'These settings are unavailable. Reload the page and try again.';
-    }
-  } finally {
-    reload.disabled = false;
   }
+  reload.addEventListener('click', load);
+  await load();
   return panel;
 }
 
@@ -32382,9 +32352,7 @@ function streamingWorkspaceDependencies(overrides = {}) {
 }
 
 function streamingPageSurface(workspace) {
-  const routingHost = node('div');
-  return { routingHost, nodes: [pageHeader('Streaming', 'Manage destinations and monitor delivery'),
-    routingHost, workspace.element] };
+  return [pageHeader('Streaming', 'Manage destinations and monitor delivery'), workspace.element];
 }
 
 async function renderStreaming() {
@@ -32392,13 +32360,7 @@ async function renderStreaming() {
   const { createStreamingWorkspace } = await import('./features/streaming.js?v=21');
   if (!renderIsCurrent(renderContext)) return;
   const workspace = createStreamingWorkspace(streamingWorkspaceDependencies({ signal: renderContext.signal }));
-  const surface = streamingPageSurface(workspace);
-  if (!beginPage(renderContext, ...surface.nodes)) { workspace.dispose(); return; }
-  if (capabilityAllowed(ACCESS_CAPABILITIES.ADMIN_SETTINGS)) {
-    await renderAdminOperationalPreferences(renderContext, {
-      target: surface.routingHost, fields: ['patch_group_streaming_option'], title: 'Patch-group routing'
-    });
-  }
+  if (!beginPage(renderContext, ...streamingPageSurface(workspace))) workspace.dispose();
 }
 
 async function renderAdminEncryptionKeys(renderContext) {
@@ -36373,6 +36335,8 @@ function adminSettingsGroups() {
         description: 'Choose how calls are recorded and how long managed calls are kept.' },
       { id: 'audio-quality', label: 'Audio quality', icon: 'audio-quality', capability: ACCESS_CAPABILITIES.ADMIN_SETTINGS,
         description: 'Choose call filtering, tone detection and MP3 encoding.' },
+      { id: 'streaming', label: 'Streaming', icon: 'streaming', capability: ACCESS_CAPABILITIES.ADMIN_SETTINGS,
+        description: 'Choose how outgoing streams identify patch-group calls.' },
       { id: 'transcription', label: 'Transcription', icon: 'transcription', capability: ACCESS_CAPABILITIES.ADMIN_RECORDINGS,
         description: 'Create transcripts for managed recordings and monitor progress.' }
     ] },
@@ -36516,9 +36480,14 @@ async function renderAdmin(options = {}) {
     if (renderIsCurrent(renderContext)) {
       const actions = node('div', 'ui-action-row');
       actions.append(anchor('Recording settings', href('admin', { tab: 'recordings' }), 'ui-button ui-button-secondary'),
-        anchor('Streaming behavior', href('streaming'), 'ui-button ui-button-secondary'));
+        anchor('Streaming settings', href('admin', { tab: 'streaming' }), 'ui-button ui-button-secondary'));
       body.append(actions);
     }
+  }
+  else if (active === 'streaming') {
+    await renderAdminOperationalPreferences(renderContext, {
+      target: body, fields: ['patch_group_streaming_option'], title: 'Patch-group routing'
+    });
   }
   else if (active === 'activity') {
     await renderAdminOperationalPreferences(renderContext, {

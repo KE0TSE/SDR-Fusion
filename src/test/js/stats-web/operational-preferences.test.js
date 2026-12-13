@@ -96,7 +96,8 @@ async function main() {
   assert.deepEqual(plain(groups.map((group) => group.label)), ['Status & support', 'Decisions engine',
     'Audio & recordings', 'Alerts', 'Activity & storage', 'Receiver configuration', 'Web interface']);
   assert.deepEqual(plain(groups.map((group) => group.items.map((item) => item.id))), [
-    ['computer', 'health', 'application-log', 'web-diagnostic-log', 'support', 'remote-support'], ['call-matching', 'tuner-allocation'], ['recordings', 'audio-quality', 'transcription'],
+    ['computer', 'health', 'application-log', 'web-diagnostic-log', 'support', 'remote-support'], ['call-matching', 'tuner-allocation'],
+    ['recordings', 'audio-quality', 'streaming', 'transcription'],
     ['notifications'],
     ['activity', 'retained-statistics'], ['remote-links', 'encryption-keys', 'protocol-p25'], ['display', 'users', 'access']
   ]);
@@ -132,7 +133,7 @@ async function main() {
   assert.match(page, /lane\('output', 'Calls & audio'/);
   assert.match(page, /lane\('activity', 'Activity history'/);
   assert.match(page, /A patch group joins two or more talkgroups/);
-  assert.match(page, /Individual Talkgroups may repeat the same audio/);
+  assert.match(page, /Individual Talkgroups, the same audio can appear under different IDs/);
   assert.match(page, /label: 'Recording format'/);
   assert.match(page, /label: 'MP3 sample rate and bit depth'/);
   assert.match(page, /label: 'Save activity summaries'/);
@@ -148,7 +149,7 @@ async function main() {
   assert.match(page, /const drafts = new Map\(\)/);
   assert.match(page, /drafts\.delete\(field\.id\)/);
   assert.match(page, /createFormWorkflow\(\{ form, submit: save, feedback: state/);
-  assert.match(page, /actions\.hidden = save\.hidden/);
+  assert.match(page, /footer = node\('div', 'settings-form-footer'\)/);
   assert.match(page, /drafts\.clear\(\)/);
 }
 
