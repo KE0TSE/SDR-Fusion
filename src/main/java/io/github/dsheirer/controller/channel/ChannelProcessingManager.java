@@ -62,6 +62,8 @@ import io.github.dsheirer.module.decode.dmr.DMRTrafficChannelManager;
 import io.github.dsheirer.module.decode.dmr.DMRTrafficChannelManager.PreparedRestChannelHandoff;
 import io.github.dsheirer.module.decode.event.IDecodeEvent;
 import io.github.dsheirer.module.decode.p25.P25TrafficChannelManager;
+import io.github.dsheirer.module.decode.p25.audio.P25P1AudioModule;
+import io.github.dsheirer.module.decode.p25.audio.P25VoiceEvent;
 import io.github.dsheirer.module.log.EventLogManager;
 import io.github.dsheirer.preference.UserPreferences;
 import io.github.dsheirer.record.MbeRecordingPairing;
@@ -106,6 +108,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -183,6 +186,8 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     private UserPreferences mUserPreferences;
     private volatile P25RemoteBitstreamService mP25RemoteBitstreamService;
     private volatile MbeRecordingPairing mMbeRecordingPairing;
+    private Listener<P25VoiceEvent> mP25VoiceListener;
+    private BooleanSupplier mHasReflectors;
     private List<Long> mLoggedFrequencies = new ArrayList<>();
     private final SiteMetadataIngressQueue mSiteMetadataIngress;
     private final AtomicInteger mSiteMetadataSubmissions = new AtomicInteger();
@@ -300,6 +305,12 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     public void setMbeRecordingPairing(MbeRecordingPairing pairing)
     {
         mMbeRecordingPairing = pairing;
+    }
+
+    public void setP25VoiceListener(Listener<P25VoiceEvent> listener, BooleanSupplier enabled)
+    {
+        mP25VoiceListener = listener;
+        mHasReflectors = enabled;
     }
 
     private List<ChannelActivityModel.ActiveChannel> getActiveChannelActivitySnapshot()
@@ -1714,6 +1725,8 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
 
             for(Module module: modules)
             {
+                if(module instanceof P25P1AudioModule audio && mP25VoiceListener != null)
+                    audio.setVoiceListener(mP25VoiceListener, mHasReflectors);
                 if(module == deferredDmrDecodeEventProvider)
                 {
                     processingChain.addModuleWithDeferredDecodeEventRouting(module);

@@ -4,6 +4,10 @@ const ROOT = '/api/v1/admin/streaming';
 const POLL_MS = 3000;
 
 export function streamingDeliveryMetrics(row) {
+  if (row.provider === 'P25_REFLECTOR') return [
+    ['queued', 'Queued voice blocks', 'icon-replay'], ['sent', 'Calls sent', 'icon-share'],
+    ['aged_off', 'Stale voice blocks', 'icon-skip'], ['errors', 'Errors', 'icon-warning']
+  ];
   const supportsDuplicateCount = row.provider === 'BROADCASTIFY_CALL' || row.provider === 'BROADCASTIFY_CALL_SITE';
   return [
     ['queued', 'Queued', 'icon-replay'], ['sent', 'Sent / uploaded', 'icon-share'],
@@ -184,6 +188,13 @@ export function createStreamingWorkspace(deps) {
     const settingsPanel = node('section', 'streaming-panel');
     const aliasesPanel = node('section', 'streaming-panel');
     const statusPanel = node('section', 'streaming-panel');
+    const statusBody = node('div', 'ui-editor-sections');
+    statusPanel.append(statusBody);
+    const directoryUrl = input();
+    directoryUrl.readOnly = true;
+    directoryUrl.addEventListener('focus', () => directoryUrl.select());
+    const directoryField = formField('Private directory URL', directoryUrl,
+      'Use the receiver address your gateway can reach.');
     const panels = { settings: settingsPanel, aliases: aliasesPanel, status: statusPanel };
     const save = markGuide(button('Save settings', () => perform(saveActive), true), 'save-assignments');
     save.classList.add('ui-form-submit');
@@ -215,7 +226,11 @@ export function createStreamingWorkspace(deps) {
     const advanced = node('details', 'streaming-advanced');
     const advancedFields = node('div', 'streaming-fields');
     advanced.append(node('summary', '', 'Advanced settings'), advancedFields);
-    const warning = feedback('Saving restarts this destination. Queued calls may be discarded and session counters reset. Receiving continues.', 'warning');
+    const warning = feedback('', 'warning');
+    const reflectorHelp = node('p', 'muted',
+      'Only confirmed clear P25 Phase 1 group calls go live. The completed-call quality filter and “Stream as talkgroup” do not apply.');
+    const isReflector = () => definition.provider === 'P25_REFLECTOR';
+    const availableSites = () => (options.sites || []).filter(site => isReflector() ? site.p25 : !site.conventional);
     const aliasSearch = input('search');
     aliasSearch.placeholder = 'Search name, identifier, or Alias List';
     const assignedOnly = select([['false', 'All aliases'], ['true', 'Assigned only']], 'false');
@@ -275,8 +290,8 @@ export function createStreamingWorkspace(deps) {
     aliasActions.append(aliasCount, aliasLayoutHost);
     const aliasTableRegion = node('div', 'streaming-alias-table-region');
     aliasTableRegion.append(aliasActions, aliasRows);
-    aliasesPanel.append(aliasQuery, aliasTableRegion, aliasPager,
-      node('p', 'muted', 'These are the same assignments shown in the Alias Editor. Only your explicit changes are saved, up to 500 per save.'));
+    const aliasHelp = node('p', 'muted');
+    aliasesPanel.append(aliasQuery, aliasTableRegion, aliasPager, aliasHelp);
 
     const actionWorkflow = createActionWorkflow({ surface: content, modal, feedback: localMessage,
       renderFeedback: (state, text) => {
@@ -309,7 +324,7 @@ export function createStreamingWorkspace(deps) {
       formState.hidden = !activeDirty;
       save.hidden = activeTab === 'status' || (Boolean(id) && !activeDirty);
       save.textContent = activeTab === 'aliases' ? 'Save assignments' : !id ? 'Add destination' :
-        controls.get('enabled')?.checked ? 'Save and reconnect' : 'Save settings';
+        controls.get('enabled')?.checked && !isReflector() ? 'Save and reconnect' : 'Save settings';
       save.disabled = busy || (activeTab === 'aliases' ? !assignmentDirty : id && !settingsDirty);
       test.hidden = activeTab !== 'settings' || !options.providers.find(item => item.id === definition.provider)?.connection_test;
       remove.hidden = !id;
@@ -346,14 +361,16 @@ export function createStreamingWorkspace(deps) {
               'Every 5 minutes, sends Broadcastify reception and call totals, configured names, site identifiers and frequencies.' : '');
         control = toggle.querySelector('input'); target.append(toggle);
       } else if (field.key === 'alias_list_id' || field.key === 'channel_configuration_id') {
-        const sites = options.sites || [];
+        const sites = availableSites();
         const choices = field.key === 'alias_list_id' ? [...new Map(sites.map(site => [String(site.alias_list_id), site.alias_list_name])).entries()] :
           sites.filter(site => Number(site.alias_list_id) === Number(controls.get('alias_list_id')?.value || definition.settings.alias_list_id))
             .map(site => [site.configuration_id, site.name]);
         if (initial && !choices.some(([key]) => String(key) === String(initial))) choices.unshift([String(initial), 'Saved selection (currently unavailable)']);
         control = select([['', 'Choose…'], ...choices], String(initial || ''));
-        target.append(formField(field.label, uiSelectFrame(control), field.key === 'channel_configuration_id' ?
-          'A call is sent only when an alias routes it here and the selected trunked site observed it. Calls heard only on other sites are excluded.' : ''));
+        const detail = isReflector() ? (sites.length ? 'Choose a trunked site or conventional channel.' :
+          'Set up a P25 channel with a local tuner in Channels first.') :
+          'A call is sent only when an alias routes it here and the selected trunked site observed it. Calls heard only on other sites are excluded.';
+        target.append(formField(field.label, uiSelectFrame(control), field.key === 'channel_configuration_id' ? detail : ''));
       } else if (field.type === 'select') {
         control = select(field.choices.map(value => [value, value.replaceAll('_', ' ').toLowerCase()]), initial);
         target.append(formField(field.label, uiSelectFrame(control)));
@@ -368,7 +385,9 @@ export function createStreamingWorkspace(deps) {
           const configured = definition.configured_credentials.includes(field.key);
           control.placeholder = configured ? 'Leave blank to keep saved credential' : 'Enter credential';
           target.append(formField(field.label, control, configured ? 'Saved credential configured. Enter a value to replace it.' : 'Stored only on the receiver.'));
-        } else target.append(formField(field.label, control));
+        } else target.append(formField(field.label, control, isReflector() && field.key === 'port' ?
+          'The reflector uses the web server’s listening address without authentication. Restrict HTTP and UDP to your private network with a firewall.' :
+          field.key === 'first_udp_port' ? 'Each talkgroup keeps its UDP port even after removal.' : ''));
       }
       control.name = field.key;
       control.setAttribute('aria-label', field.label);
@@ -377,7 +396,7 @@ export function createStreamingWorkspace(deps) {
       control.addEventListener('change', () => {
         if (field.key === 'alias_list_id') {
           const site = controls.get('channel_configuration_id');
-          const choices = (options.sites || []).filter(row => String(row.alias_list_id) === control.value);
+          const choices = availableSites().filter(row => String(row.alias_list_id) === control.value);
           site.replaceChildren();
           const empty = node('option', '', 'Choose…'); empty.value = ''; site.append(empty);
           choices.forEach(row => { const option = node('option', '', row.name); option.value = row.configuration_id; site.append(option); });
@@ -392,8 +411,14 @@ export function createStreamingWorkspace(deps) {
       provider.fields.forEach(field => bindField(field, field.advanced ? advancedFields : fields));
       if (definition.provider === 'RADIORESOLVE') fields.append(node('p', 'muted',
         'Delivery uses a durable queue: calls are kept for up to 24 hours, within a 2 GiB storage limit.'));
+      reflectorHelp.hidden = !isReflector();
+      aliasHelp.textContent = isReflector() ?
+        'Each assigned talkgroup gets a live output and a private directory entry, even when idle. Choose individual talkgroups here or in the Alias Editor. Alias List defaults do not apply.' :
+        'These are the same assignments shown in the Alias Editor. Only your explicit changes are saved, up to 500 per save.';
+      warning.textContent = isReflector() ? 'Saving settings restarts the reflector and disconnects listeners.' :
+        'Saving restarts this destination. Queued calls may be discarded and session counters reset. Receiving continues.';
       advanced.hidden = !advancedFields.childElementCount;
-      warning.hidden = !id;
+      warning.hidden = !id || (isReflector() && !definition.settings.enabled);
       settingsDirty = false; dirty(); syncButtons();
     }
     function readChanges() {
@@ -461,7 +486,7 @@ export function createStreamingWorkspace(deps) {
       } }
     }
     function drawStatus(row) {
-      if (!row) { statusPanel.replaceChildren(feedback('Destination no longer exists.', 'error')); return; }
+      if (!row) { directoryField.remove(); statusBody.replaceChildren(feedback('Destination no longer exists.', 'error')); return; }
       const counters = metrics(streamingDeliveryMetrics(row).map(([key, label, icon]) => [label, row[key], count(row[key]),
         { icon, tone: key === 'errors' ? errorTone(row) : 'blue' }]));
       const facts = node('dl', 'ui-facts');
@@ -470,13 +495,33 @@ export function createStreamingWorkspace(deps) {
         if (label === 'Last error') markGuide(fact, 'recovery-error');
       }
       markGuide(counters, 'delivery');
-      statusPanel.replaceChildren(markGuide(uiStatus(row.state_label, statusTone(row)), 'recovery-state'), counters, facts,
-        node('p', 'muted', 'These counts show delivery by this sender. The dashboard’s “Sent to Streamer” count shows calls handed over for delivery.'),
-        button('Refresh status', () => void updateStatus()));
+      statusBody.replaceChildren(markGuide(uiStatus(row.state_label, statusTone(row)), 'recovery-state'), counters, facts);
+      if (isReflector()) {
+        const { directory_port, talkgroups = [], clients } = row.reflector || {};
+        if (directory_port && (row.state === 'CONNECTED' || talkgroups.length)) {
+          directoryUrl.value = `http://${window.location.hostname}:${directory_port}/P25Hosts.json`;
+          if (!directoryField.parentNode) statusPanel.prepend(directoryField);
+        } else directoryField.remove();
+        if (row.state === 'ERROR') statusBody.append(feedback(
+          'Check that the directory and UDP ports are available, then restart the reflector in Settings.', 'warning'));
+        if (row.state === 'CONFIGURATION_ERROR') statusBody.append(feedback(
+          'Choose an available P25 source and its Alias List in Settings.', 'warning'));
+        if (talkgroups.length) {
+          const list = node('dl', 'ui-fact-list');
+          const clientCount = value => `${count(value)} ${value === 1 ? 'client' : 'clients'}`;
+          for (const group of talkgroups) {
+            list.append(node('dt', '', `TG ${group.talkgroup}`), node('dd', '',
+              `${group.name || 'Unnamed alias'} · UDP ${group.port} · ${clientCount(group.clients)}`));
+          }
+          statusBody.append(node('h3', '', `Talkgroups · ${clientCount(clients)}`), list);
+        } else if (row.state === 'CONNECTED') statusBody.append(node('p', 'muted', 'Assign talkgroups in Aliases to list them in the directory.'));
+        else if (!row.enabled) statusBody.append(node('p', 'muted', 'Enable this destination in Settings to serve the private directory.'));
+      } else statusBody.append(node('p', 'muted', 'These counts show delivery by this sender. The dashboard’s “Sent to Streamer” count shows calls handed over for delivery.'));
+      statusBody.append(button('Refresh status', () => void updateStatus()));
     }
     async function updateStatus() {
       try { if (!busy) { const result = await read(`/${id}`, requestOptions); if (alive) drawStatus(result.status); } }
-      catch (error) { if (alive && error.name !== 'AbortError') showError(statusPanel, error); }
+      catch (error) { if (alive && error.name !== 'AbortError') showError(statusBody, error); }
       finally {
         clearTimeout(statusTimer);
         if (!guideMode && alive && activeTab === 'status') statusTimer = setTimeout(() => void updateStatus(), POLL_MS);
@@ -497,6 +542,9 @@ export function createStreamingWorkspace(deps) {
           id = result.configuration_id; editRevision = result.edit_revision;
           const current = await read(`/${id}`, requestOptions);
           if (!alive) return;
+          if (isReflector() && !assignmentDirty && definition.settings.alias_list_id !== current.destination.settings.alias_list_id) {
+            aliasLoaded = false; aliasOffset = 0;
+          }
           definition = current.destination; editRevision = current.edit_revision; renderFields();
           providerControl.disabled = true;
           if (tabs) tabs.querySelectorAll('button').forEach(control => { control.disabled = false; });
@@ -542,7 +590,7 @@ export function createStreamingWorkspace(deps) {
         definition = await read(`/templates/${providerControl.value}`, requestOptions);
         if (alive) renderFields();
       }, 'Loading provider settings…'));
-      settingsPanel.append(formField('Provider', uiSelectFrame(providerControl)), fields, advanced, warning);
+      settingsPanel.append(formField('Provider', uiSelectFrame(providerControl)), reflectorHelp, fields, advanced, warning);
       tabs = uiSegmentedControl([{ value: 'settings', label: 'Settings' }, { value: 'aliases', label: 'Aliases' },
         { value: 'status', label: 'Status' }], initialTab, value => perform(() => switchTab(value)));
       tabs.setAttribute('aria-label', 'Streaming destination sections');

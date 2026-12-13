@@ -38,7 +38,7 @@ public final class ConfigurationHistoryDatabase
         if(version == 73) return FORMAT_73_HISTORY_FINGERPRINT;
         if(version == 74) return FORMAT_74_HISTORY_FINGERPRINT;
         if(version >= 75 && version <= 80) return FORMAT_80_HISTORY_FINGERPRINT;
-        if(version == 81 || version == 82) return HISTORY_FINGERPRINT;
+        if(version >= 81 && version <= 83) return HISTORY_FINGERPRINT;
         throw new SQLException("Unsupported activity database format");
     }
 

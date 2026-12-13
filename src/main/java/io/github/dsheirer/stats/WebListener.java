@@ -131,7 +131,7 @@ public final class WebListener implements AutoCloseable
         }
     }
 
-    static InetSocketAddress createBindAddress(int port, boolean anyIpEnabled)
+    public static InetSocketAddress createBindAddress(int port, boolean anyIpEnabled)
     {
         return anyIpEnabled ? new InetSocketAddress("0.0.0.0", port) :
             new InetSocketAddress("127.0.0.1", port);

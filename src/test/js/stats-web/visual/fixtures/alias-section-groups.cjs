@@ -12,7 +12,9 @@ async function installAliasSectionGroups(page, theme) {
     scan_lists: ['Dispatch Favorites', 'Countywide', 'Fireground', 'Mutual Aid', 'Public Works', 'Local Events']
       .map((name, index) => ({ id: 7 + index, name, published: true })),
     streams: [{ configuration_id: 'stream-1', name: 'County Calls' },
-      { configuration_id: 'stream-2', name: 'Regional Calls' }],
+      { configuration_id: 'stream-2', name: 'Regional Calls' },
+      { configuration_id: 'stream-3', name: 'County Reflector', p25_alias_list_id: 1 },
+      { configuration_id: 'stream-4', name: 'Transit Reflector', p25_alias_list_id: 2 }],
     matchers: [{ type: 'talkgroup', protocol: 'APCO25', label: 'Talkgroup', fields: ['value'],
       minimum: 1, maximum: 65535 }]
   } } }));

@@ -4717,6 +4717,11 @@ function aliasStreamOptionSelected(selected, configured, editing, optionsTruncat
   return Boolean(selected && (editing || configured || optionsTruncated));
 }
 
+function aliasStreamAvailable(stream, listId, matcherType) {
+  return stream.p25_alias_list_id == null || (stream.p25_alias_list_id === listId &&
+    (matcherType === undefined || matcherType === 'talkgroup:APCO25'));
+}
+
 function aliasOptionLimitNotice(options, name, label, guidance = '') {
   const limit = aliasOptionLimit(options, name);
   if (!limit.truncated) return null;
@@ -6158,8 +6163,7 @@ async function openAliasEditorModal(mode = 'create', id = null, prefill = null, 
     const streams = node('fieldset', 'alias-stream-options ui-form-section ui-form-section-filled');
     streams.append(node('legend', '', 'Streaming destinations'));
     const selectedStreams = new Set(source.broadcast_configuration_ids || []);
-    const configuredStreams = new Map((options.streams || []).map((entry) =>
-      [entry.configuration_id, entry.name || entry.configuration_id]));
+    const configuredStreams = new Map((options.streams || []).map(entry => [entry.configuration_id, entry]));
     const streamIds = [...new Set([...configuredStreams.keys(), ...selectedStreams])];
     if (!streamIds.length) streams.append(node('div', 'empty', 'No stream destinations configured'));
     streamIds.forEach((configurationId) => {
@@ -6169,8 +6173,19 @@ async function openAliasEditorModal(mode = 'create', id = null, prefill = null, 
       const missingLabel = options.streams_truncated === true ?
         `Current destination outside display limit (${configurationId})` :
         `Missing destination (${configurationId})`;
-      const option = aliasAssignmentToggle(missing ? missingLabel : configuredStreams.get(configurationId), selected,
-        'broadcastChannel', configurationId, missing ? 'This saved destination is not currently available.' : '');
+      const stream = configuredStreams.get(configurationId);
+      const option = aliasAssignmentToggle(missing ? missingLabel : stream.name || configurationId, selected,
+        'broadcastChannel', configurationId, missing ? 'This saved destination is not currently available.' :
+          stream.p25_alias_list_id != null ? 'Live P25 and private directory. Uses the original talkgroup ID.' : '');
+      if (stream?.p25_alias_list_id != null) {
+        const checkbox = option.querySelector('input');
+        const update = () => {
+          option.hidden = !checkbox.checked && !aliasStreamAvailable(stream, Number(listSelect.value), matcherType.value);
+        };
+        update();
+        matcherType.addEventListener('change', update);
+        listSelect.addEventListener('change', update);
+      }
       if (missing) option.classList.add('missing');
       streams.append(option);
     });
@@ -6458,7 +6473,8 @@ function aliasBulkBar(onClear) {
 function aliasBulkStreamChoices(options) {
   const fieldset = node('fieldset', 'alias-stream-options alias-bulk-streams ui-form-section');
   fieldset.append(node('legend', '', 'Destinations'));
-  (options?.streams || []).forEach((stream) => {
+  const destinations = (options?.streams || []).filter(stream => aliasStreamAvailable(stream, options.alias_list?.alias_list_id));
+  destinations.forEach((stream) => {
     const label = node('label', 'alias-check-option ui-choice-card');
     const checkbox = node('input');
     checkbox.classList.add('ui-selection-check');
@@ -6468,7 +6484,7 @@ function aliasBulkStreamChoices(options) {
     label.append(checkbox, node('span', '', stream.name || stream.configuration_id));
     fieldset.append(label);
   });
-  if (!(options?.streams || []).length) fieldset.append(node('div', 'empty', 'No destinations configured'));
+  if (!destinations.length) fieldset.append(node('div', 'empty', 'No destinations available for this list'));
   const limitNotice = aliasOptionLimitNotice(options, 'streams', 'stream destinations',
     'Open an alias individually if its saved destination is not listed.');
   if (limitNotice) fieldset.append(limitNotice);
@@ -7097,8 +7113,8 @@ function openAliasTransferModal(selectedList, action = 'Import') {
     };
   };
   const scans = assignmentOverride('Scan lists', options.scan_lists || [], listDefaults.scanLists, 'ScanList');
-  const streams = assignmentOverride('Streaming destinations', options.streams || [], listDefaults.streams,
-    'Stream', options.streams_truncated === true);
+  const streams = assignmentOverride('Streaming destinations', (options.streams || []).filter(stream =>
+    aliasStreamAvailable(stream)), listDefaults.streams, 'Stream', options.streams_truncated === true);
   radioDefaults.append(overrides);
   behaviorSection.append(radioDefaults);
   const sourceCancel = node('button', 'ui-button ui-button-secondary', 'Cancel'); sourceCancel.type = 'button';
@@ -7568,10 +7584,11 @@ function aliasDefaultBehaviorPanel(options, kind, policy, description, warning =
   streams.dataset.guideTarget = 'aliases-defaults-streaming';
   streams.append(node('legend', '', 'Streaming'));
   const selectedStreams = new Set(policy?.broadcast_configuration_ids || []);
-  const configuredStreams = new Map((options.streams || []).map((entry) =>
+  const configuredStreams = new Map((options.streams || []).filter(entry =>
+    aliasStreamAvailable(entry) || selectedStreams.has(entry.configuration_id)).map((entry) =>
     [entry.configuration_id, entry.name || entry.configuration_id]));
   const streamIds = [...new Set([...configuredStreams.keys(), ...selectedStreams])];
-  if (!streamIds.length) streams.append(node('div', 'empty', 'No stream destinations configured'));
+  if (!streamIds.length) streams.append(node('div', 'empty', 'No destinations available for these defaults'));
   streamIds.forEach((configurationId) => {
     const missing = !configuredStreams.has(configurationId);
     const option = aliasAssignmentToggle(missing ? `Missing destination (${configurationId})` :
@@ -8526,7 +8543,7 @@ async function prepareWorkspaceGuideSample(view, section, context) {
     ] : tuners ? [
       Promise.resolve(null), import('./guides/tuners-presentation.js?v=3')
     ] : streaming ? [
-      import('./features/streaming.js?v=20'), import('./guides/streaming-presentation.js?v=4')
+      import('./features/streaming.js?v=21'), import('./guides/streaming-presentation.js?v=4')
     ] : [
       import('./features/radioreference-import.js?v=43'), import('./guides/radioreference-presentation.js?v=1')
     ]);
@@ -32372,7 +32389,7 @@ function streamingPageSurface(workspace) {
 
 async function renderStreaming() {
   const renderContext = captureRenderContext();
-  const { createStreamingWorkspace } = await import('./features/streaming.js?v=20');
+  const { createStreamingWorkspace } = await import('./features/streaming.js?v=21');
   if (!renderIsCurrent(renderContext)) return;
   const workspace = createStreamingWorkspace(streamingWorkspaceDependencies({ signal: renderContext.signal }));
   const surface = streamingPageSurface(workspace);

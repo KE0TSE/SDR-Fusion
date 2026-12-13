@@ -30,12 +30,14 @@ import io.github.dsheirer.audio.broadcast.openmhz.OpenMHzConfiguration;
 import io.github.dsheirer.audio.broadcast.icecast.IcecastConfiguration;
 import io.github.dsheirer.audio.broadcast.shoutcast.v1.ShoutcastV1Configuration;
 
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.UUID;
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
 @JsonSubTypes({
+    @JsonSubTypes.Type(value = P25ReflectorConfiguration.class, name="p25ReflectorConfiguration"),
     @JsonSubTypes.Type(value = BroadcastifyCallConfiguration.class, name="broadcastifyCallConfiguration"),
     @JsonSubTypes.Type(value = BroadcastifyCallSiteConfiguration.class, name="broadcastifyCallSiteConfiguration"),
     @JsonSubTypes.Type(value = RadioResolveConfiguration.class, name="RadioResolveConfiguration"),

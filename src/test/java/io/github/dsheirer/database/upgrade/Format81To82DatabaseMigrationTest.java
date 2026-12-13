@@ -59,7 +59,7 @@ class Format81To82DatabaseMigrationTest
 
             new Format81To82DatabaseMigration().migrate(connection);
             DatabaseFormatCatalog.stampForMigration(connection, 82);
-            DatabaseFormatCatalog.requireCurrent(connection);
+            assertEquals(82, DatabaseFormatCatalog.inspect(connection).version());
             ObjectNode expected = (ObjectNode)JSON.readTree(original);
             expected.putArray("identityBindings");
             assertEquals(expected, tunerSettings(connection));
@@ -71,7 +71,7 @@ class Format81To82DatabaseMigrationTest
             assertEquals(trees, rows(connection, "SELECT type,name,rootpage,sql FROM activity.sqlite_schema ORDER BY name"));
             connection.commit();
         }
-        ConfigurationHistoryDatabase.validatePair(database);
+        ConfigurationHistoryDatabase.validatePairIdentity(database);
     }
 
     @Test void missingPriorTunerSettingsGetsAnEmptyObservationList() throws Exception
@@ -87,7 +87,7 @@ class Format81To82DatabaseMigrationTest
             new Format81To82DatabaseMigration().migrate(connection);
             DatabaseFormatCatalog.stampForMigration(connection, 82);
             assertTrue(tunerSettings(connection).get("identityBindings").isEmpty());
-            DatabaseFormatCatalog.requireCurrent(connection);
+            assertEquals(82, DatabaseFormatCatalog.inspect(connection).version());
             connection.commit();
         }
     }

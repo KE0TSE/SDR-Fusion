@@ -37,6 +37,7 @@ public enum BroadcastServerType
 
     ICECAST_HTTP("Icecast 2 (v2.4+)"),
     RDIOSCANNER_CALL("Rdio Scanner"),
+    P25_REFLECTOR("Private P25 Reflector"),
     OPENMHZ("OpenMHz"),
     RADIORESOLVE("RadioResolve"),
     ICECAST_TCP("Icecast (v2.3)"),

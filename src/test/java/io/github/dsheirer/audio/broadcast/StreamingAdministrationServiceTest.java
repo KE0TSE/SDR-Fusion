@@ -8,6 +8,9 @@ package io.github.dsheirer.audio.broadcast;
 import static org.junit.jupiter.api.Assertions.*;
 import io.github.dsheirer.alias.*;
 import io.github.dsheirer.alias.id.talkgroup.Talkgroup;
+import io.github.dsheirer.alias.id.talkgroup.TalkgroupRange;
+import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.audio.broadcast.rdioscanner.RdioScannerConfiguration;
 import io.github.dsheirer.configuration.ConfigurationManager;
 import io.github.dsheirer.configuration.ChannelConfigurationSnapshot;
@@ -101,12 +104,20 @@ class StreamingAdministrationServiceTest
 
     @Test void everyProviderRetainsIdentityAndSecretsWithoutReturningThem() throws Exception
     {
-        assertEquals(9, StreamingConfigurationCodec.providers().size());
+        assertEquals(10, StreamingConfigurationCodec.providers().size());
         for(var provider: StreamingConfigurationCodec.providers())
         {
             var original=StreamingConfigurationCodec.template(provider.id());
             Map<String,Object> changes=new HashMap<>();
             changes.put("name","Test " + provider.id());
+            if(provider.id().equals("P25_REFLECTOR"))
+            {
+                assertTrue(provider.fields().stream().noneMatch(field -> field.type().equals("password") ||
+                    field.key().equals("host") || field.key().equals("maximum_recording_age")));
+                assertThrows(IllegalArgumentException.class, () -> StreamingConfigurationCodec.apply(original,
+                    Map.of("name", "Reflector", "first_udp_port", 50000, "last_udp_port", 40000)));
+                continue;
+            }
             String secret=provider.fields().stream().filter(field -> field.type().equals("password")).findFirst().orElseThrow().key();
             changes.put(secret,"test-secret-not-for-browser");
             boolean configurableAge=provider.fields().stream().anyMatch(field -> field.key().equals("maximum_recording_age"));
@@ -308,6 +319,115 @@ class StreamingAdministrationServiceTest
         finally { manager.flushConfiguration();MyEventBus.getGlobalEventBus().unregister(manager.getChannelProcessingManager()); }
     }
 
+    @Test void reflectorPortsFollowTheSameAliasesAcrossEditorsAndRestarts() throws Exception
+    {
+        Path root = temporary.resolve("reflector");
+        Path database = SdrTrunkDatabasePath.getDatabasePath(root);
+        SdrTrunkTestDatabase.create(database);
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null))
+        {
+            manager.init();
+            var aliases = AliasAdministrationServiceTestSupport.create(manager);
+            long listId = aliases.createAliasList("County", AliasListFamily.P25).aliasListId();
+            long other = aliases.createAliasList("Other system", AliasListFamily.P25).aliasListId();
+            var list = manager.getAliasModel().getAliasListDefinition(listId);
+            var streams = manager.getStreamingAdministrationService();
+            var channel = new Channel("Hill");
+            channel.setAliasListDefinition(list);
+            channel.setDecodeConfiguration(new DecodeConfigP25Phase1());
+            var tuner = new SourceConfigTuner();
+            tuner.setFrequency(851_000_000L);
+            channel.setSourceConfiguration(tuner);
+            manager.commitAndPublishChannelConfiguration(new ChannelConfigurationSnapshot(List.of(channel)),
+                Set.of(channel.getConfigurationId()), false);
+            assertTrue(streams.options().sites().getFirst().p25());
+            String id = streams.save(null, "P25_REFLECTOR", Map.of("name","Private", "alias_list_id", listId,
+                "channel_configuration_id", channel.getConfigurationId(), "first_udp_port", 40100,
+                "last_udp_port", 40101), null).configurationId();
+            Alias dispatch = new Alias("Dispatch");
+            dispatch.setAliasListDefinition(list);
+            dispatch.setMatchIdentifier(new Talkgroup(Protocol.APCO25, 101));
+            long first = aliases.createAlias(dispatch).aliasIds().getFirst();
+            Alias collision = new Alias("Other Dispatch");
+            collision.setAliasListDefinition(manager.getAliasModel().getAliasListDefinition(other));
+            collision.setMatchIdentifier(new Talkgroup(Protocol.APCO25, 101));
+            long wrong = aliases.createAlias(collision).aliasIds().getFirst();
+            Alias range = new Alias("Range");
+            range.setAliasListDefinition(list);
+            range.setMatchIdentifier(new TalkgroupRange(Protocol.APCO25, 200, 299));
+            long rangeId = aliases.createAlias(range).aliasIds().getFirst();
+            var page = streams.aliases(id, "", false, 0, 50);
+            assertEquals(1, page.total());
+            assertThrows(IllegalArgumentException.class, () ->
+                streams.assign(id, List.of(wrong), List.of(), page.revision()));
+            assertThrows(IllegalArgumentException.class, () ->
+                streams.assign(id, List.of(rangeId), List.of(), page.revision()));
+            var assigned = streams.assign(id, List.of(first), List.of(), page.revision());
+            assertTrue(aliases.getAlias(first).alias().hasBroadcastConfiguration(id));
+            streams.assign(id, List.of(), List.of(first), assigned.revision());
+            Alias second = new Alias("Works");
+            second.setAliasListDefinition(list);
+            second.setMatchIdentifier(new Talkgroup(Protocol.APCO25, 102));
+            second.addBroadcastChannel(new BroadcastChannel(id, "Private"));
+            aliases.createAlias(second, List.of());
+            var stored = (P25ReflectorConfiguration)new ConfigurationDatabaseStore(database)
+                .load().broadcastConfigurations().getFirst();
+            assertEquals(Map.of(101, 40100, 102, 40101), stored.getReservations());
+            assertEquals(Set.of(102), stored.routes(manager.getAliasModel().getAliases()).keySet());
+            assertEquals(1, streams.aliases(id, "", true, 0, 50).total());
+            var entry = aliases.getAlias(first);
+            entry.alias().setMatchIdentifier(new Talkgroup(Protocol.APCO25, 103));
+            entry.alias().addBroadcastChannel(new BroadcastChannel(id, "Private"));
+            assertThrows(IllegalArgumentException.class, () ->
+                aliases.replaceAlias(first, entry.alias(), entry.editRevision()));
+            assertFalse(aliases.getAlias(first).alias().hasBroadcastConfiguration(id));
+            streams.assign(id, List.of(first), List.of(), streams.aliases(id, "", false, 0, 50).revision());
+            manager.getBroadcastModel().close();
+        }
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null))
+        {
+            manager.init();
+            var config = (P25ReflectorConfiguration)manager.getBroadcastModel().getBroadcastConfigurations().getFirst();
+            var routes = config.routes(manager.getAliasModel().getAliases());
+            assertEquals(40100, routes.get(101).port());
+            assertEquals(40101, routes.get(102).port());
+
+            // Start the saved destination on local ephemeral ports and edit it while it is running.
+            var service = manager.getStreamingAdministrationService();
+            String id = config.getConfigurationId();
+            var selected = service.aliases(id, "", true, 0, 50);
+            service.assign(id, List.of(), List.of(selected.items().getLast().id()), selected.revision());
+            int http, udp;
+            var local = java.net.InetAddress.getByName("127.0.0.1");
+            try(var tcp = new java.net.ServerSocket(0, 1, local); var socket = new java.net.DatagramSocket(0, local))
+            {
+                http = tcp.getLocalPort();
+                udp = socket.getLocalPort();
+            }
+            try(var model = manager.getBroadcastModel())
+            {
+                service.save(id, "P25_REFLECTOR", Map.of("enabled", true, "port", http,
+                    "first_udp_port", udp, "last_udp_port", udp), service.get(id).editRevision());
+                assertTrue(model.hasReflectors());
+                var live = service.get(id).status();
+                for(int i = 0; i < 100 && !live.state().equals("CONNECTED"); i++)
+                {
+                    Thread.sleep(20);
+                    live = service.get(id).status();
+                }
+                assertEquals("CONNECTED", live.state());
+                assertEquals(http, live.reflector().directoryPort());
+                assertEquals(udp, live.reflector().talkgroups().getFirst().port());
+                var remaining = service.aliases(id, "", true, 0, 50);
+                service.assign(id, List.of(), List.of(remaining.items().getFirst().id()), remaining.revision());
+                assertFalse(model.hasReflectors());
+                for(int i = 0; i < 100 && !service.get(id).status().reflector().talkgroups().isEmpty(); i++)
+                    Thread.sleep(20);
+                assertTrue(service.get(id).status().reflector().talkgroups().isEmpty());
+            }
+        }
+    }
+
     @Test void everyProviderRoundTripsThroughTheExistingDatabase() throws Exception
     {
         Path root=temporary.resolve("all-providers");
@@ -321,15 +441,17 @@ class StreamingAdministrationServiceTest
             for(var provider: StreamingConfigurationCodec.providers())
             {
                 assertTrue(service.template(provider.id()).configuredCredentials().isEmpty());
-                String secret=provider.fields().stream().filter(field -> field.type().equals("password")).findFirst().orElseThrow().key();
-                var saved=service.save(null,provider.id(),Map.of("name",provider.label(),secret,"fixture-only-secret"),null);
+                boolean reflector=provider.id().equals("P25_REFLECTOR");
+                String secret=reflector ? null : provider.fields().stream().filter(field -> field.type().equals("password")).findFirst().orElseThrow().key();
+                var saved=service.save(null,provider.id(),reflector ? Map.of("name",provider.label()) :
+                    Map.of("name",provider.label(),secret,"fixture-only-secret"),null);
                 var stored=new ConfigurationDatabaseStore(database).load().broadcastConfigurations().stream()
                     .filter(item -> item.getConfigurationId().equals(saved.configurationId())).findFirst().orElseThrow();
                 assertEquals(provider.id(),stored.getBroadcastServerType().name());
-                assertEquals(Set.of(secret),StreamingConfigurationCodec.view(stored).configuredCredentials());
+                assertEquals(reflector ? Set.of() : Set.of(secret),StreamingConfigurationCodec.view(stored).configuredCredentials());
                 assertFalse(service.get(saved.configurationId()).toString().contains("fixture-only-secret"));
             }
-            assertEquals(9,new ConfigurationDatabaseStore(database).load().broadcastConfigurations().size());
+            assertEquals(10,new ConfigurationDatabaseStore(database).load().broadcastConfigurations().size());
             var site=service.catalog().destinations().stream().filter(item -> item.provider().equals("BROADCASTIFY_CALL_SITE")).findFirst().orElseThrow();
             assertThrows(IllegalArgumentException.class,() -> service.save(site.configurationId(),site.provider(),
                 Map.of("enabled",true,"system_id",42,"alias_list_id",999L,"channel_configuration_id",UUID.randomUUID().toString()),service.get(site.configurationId()).editRevision()));

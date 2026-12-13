@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.dsheirer.alias.AliasListDefinition;
 import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.configuration.ChannelConfigurationPolicy;
 import io.github.dsheirer.controller.channel.Channel;
 import io.github.dsheirer.database.SdrTrunkDatabase;
@@ -615,6 +616,17 @@ public class ConfigurationDatabaseStore
         ObjectNode payload = (ObjectNode)mObjectMapper.readTree(mObjectMapper.writeValueAsBytes(channel));
         payload.remove(CHANNEL_ROW_OWNED_JSON_FIELDS);
         return payload;
+    }
+
+    void updateReflectorPorts(Connection connection, P25ReflectorConfiguration reflector) throws IOException, SQLException
+    {
+        try(var update = connection.prepareStatement(
+            "UPDATE configuration_broadcast_stream SET config_json=? WHERE configuration_id=?"))
+        {
+            update.setString(1, mObjectMapper.writeValueAsString(broadcastPayload(reflector)));
+            update.setString(2, reflector.getConfigurationId());
+            if(update.executeUpdate() != 1) throw new IOException("Reflector destination no longer exists");
+        }
     }
 
     private JsonNode broadcastPayload(BroadcastConfiguration configuration) throws IOException

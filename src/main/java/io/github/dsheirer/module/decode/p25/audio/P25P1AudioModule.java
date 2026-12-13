@@ -20,6 +20,8 @@ package io.github.dsheirer.module.decode.p25.audio;
 
 import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.audio.call.AudioCallEvent;
+import io.github.dsheirer.audio.call.AudioCallEventType;
+import io.github.dsheirer.audio.call.AudioCallSnapshot;
 import io.github.dsheirer.audio.call.CallEncryptionEvidence;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.CallLegSource;
@@ -38,18 +40,24 @@ import io.github.dsheirer.audio.tone.P25PagingToneService;
 import io.github.dsheirer.channel.state.DecoderStateEvent;
 import io.github.dsheirer.channel.state.IDecoderStateEventListener;
 import io.github.dsheirer.channel.state.State;
+import io.github.dsheirer.identifier.radio.RadioIdentifier;
+import io.github.dsheirer.identifier.talkgroup.TalkgroupIdentifier;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.message.IMessageProvider;
 import io.github.dsheirer.module.decode.p25.phase1.message.hdu.HDUMessage;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.standard.LCGroupVoiceChannelUser;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.EncryptionSyncParameters;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU2Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDUMessage;
+import io.github.dsheirer.module.decode.traffic.TrunkedIdentityEligibility;
 import io.github.dsheirer.preference.UserPreferences;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
+import io.github.dsheirer.protocol.Protocol;
 import io.github.dsheirer.sample.Listener;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.function.BooleanSupplier;
 import jmbe.iface.IAudioCodec;
 import jmbe.iface.IAudioWithMetadata;
 import org.slf4j.Logger;
@@ -84,6 +92,10 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
     private final P25PagingToneService.Registration mPagingToneRegistration =
         P25PagingToneService.getInstance().registerGlobalPcm();
     private volatile Listener<AudioCallEvent> mAudioCallListener;
+    private volatile Listener<P25VoiceEvent> mVoiceListener;
+    private BooleanSupplier mVoiceEnabled;
+    private int mConfirmedClearGroup;
+    private P25VoiceEvent mLastVoice;
 
     public P25P1AudioModule(UserPreferences userPreferences, AliasList aliasList)
     {
@@ -102,9 +114,27 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
 
     private void observeAudioCallEvent(AudioCallEvent event)
     {
+        if(event.eventType() == AudioCallEventType.CALL_COMPLETED && !event.continuationExpected())
+        {
+            mConfirmedClearGroup = 0;
+            Listener<P25VoiceEvent> voiceListener = mVoiceListener;
+            if(mLastVoice != null && voiceListener != null)
+            {
+                voiceListener.receive(new P25VoiceEvent(mLastVoice.leg(), mLastVoice.source(),
+                    mLastVoice.talkgroup(), mLastVoice.radio(), null));
+            }
+            mLastVoice = null;
+        }
         mPagingToneRegistration.receive(event);
         Listener<AudioCallEvent> listener = mAudioCallListener;
         if(listener != null) listener.receive(event);
+    }
+
+    /** Both callbacks run on the decoder. The listener must only offer to a bounded, nonblocking handoff. */
+    public void setVoiceListener(Listener<P25VoiceEvent> listener, BooleanSupplier enabled)
+    {
+        mVoiceEnabled = enabled;
+        mVoiceListener = listener;
     }
 
     @Override
@@ -136,6 +166,8 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
     {
         mPagingToneRegistration.close();
         mAudioCallListener = null;
+        mVoiceListener = null;
+        mLastVoice = null;
         super.removeAudioCallEventListener();
         super.dispose();
     }
@@ -234,6 +266,7 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
 
             if(mEncryptionState.isClear())
             {
+                if(hdu.getHeaderData().isValid()) mConfirmedClearGroup = hdu.getHeaderData().getTalkgroup().getValue();
                 beginAudioIfStateActive(message.getTimestamp());
             }
             else
@@ -480,12 +513,55 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
      */
     private void processEstablishedLDU(LDUMessage ldu)
     {
+        Listener<P25VoiceEvent> listener = mVoiceListener;
+        if(listener != null && mVoiceEnabled.getAsBoolean()) offerClearGroupVoice(ldu, listener);
+        else mConfirmedClearGroup = 0;
         processAudio(ldu);
 
         if(ldu instanceof LDU2Message ldu2)
         {
             promoteLDU2EncryptionSync(ldu2);
         }
+    }
+
+    /** Live output skips deferred playback and waits for an explicit clear HDU or the preceding LDU2's ESS. */
+    private void offerClearGroupVoice(LDUMessage ldu, Listener<P25VoiceEvent> listener)
+    {
+        AudioCallSnapshot call = getLastPublishedAudioCallSnapshot();
+        if(!ldu.isValid() || mCurrentDecoderState != State.CALL || !mEncryptionState.isClear() ||
+            call == null || !call.encryptionState().isClear() || call.activityCallToken() == null ||
+            !(call.identifierCollection().getToIdentifier() instanceof TalkgroupIdentifier group) ||
+            !TrunkedIdentityEligibility.isTalkgroup(Protocol.APCO25, call.callLegSource().identityDomain(), group.getValue()))
+        {
+            mConfirmedClearGroup = 0;
+            return;
+        }
+
+        boolean confirmed = mConfirmedClearGroup == group.getValue();
+        if(ldu instanceof LDU2Message ldu2)
+        {
+            // An ESS confirms the next pair. Suppress the current batch too if its signaling is uncertain.
+            mConfirmedClearGroup = ldu2.getEncryptionSyncParameters().isExplicitlyClear() ? group.getValue() : 0;
+        }
+        else if(ldu instanceof LDU1Message ldu1)
+        {
+            var lc = ldu1.getLinkControlWord();
+            if(!lc.isValid() || lc.isEncrypted() ||
+                lc instanceof LCGroupVoiceChannelUser user && user.getServiceOptions().isEncrypted())
+            {
+                mConfirmedClearGroup = 0;
+            }
+        }
+
+        if(!confirmed || mConfirmedClearGroup == 0 ||
+            !(call.identifierCollection().getFromIdentifier() instanceof RadioIdentifier radio) ||
+            !TrunkedIdentityEligibility.isRadio(Protocol.APCO25, call.callLegSource().identityDomain(), radio.getValue()))
+        {
+            return;
+        }
+
+        mLastVoice = new P25VoiceEvent(call.callLegId(), call.callLegSource(), group.getValue(), radio.getValue(), ldu);
+        listener.receive(mLastVoice);
     }
 
     private void promoteLDU2EncryptionSync(LDU2Message ldu2)
@@ -791,6 +867,7 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
 
     private void resetEncryptionTracking()
     {
+        mConfirmedClearGroup = 0;
         mEncryptionState = CallEncryptionState.UNKNOWN;
         mEncryptionSyncParameters = null;
         mVoiceFrameDecryptor = null;
@@ -806,6 +883,7 @@ public class P25P1AudioModule extends ImbeAudioModule implements IDecoderStateEv
     @Override
     protected void callAttributionChanged()
     {
+        mConfirmedClearGroup = 0;
         mPendingEncryptionLdus.clear();
         mDeferredClearAudioLdus.clear();
         mEncryptionSyncParameters = null;

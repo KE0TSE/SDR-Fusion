@@ -13,6 +13,7 @@ import io.github.dsheirer.audio.broadcast.openmhz.OpenMHzConfiguration;
 import io.github.dsheirer.audio.broadcast.radioresolve.RadioResolveConfiguration;
 import io.github.dsheirer.audio.broadcast.rdioscanner.RdioScannerConfiguration;
 import io.github.dsheirer.audio.broadcast.shoutcast.v1.ShoutcastV1Configuration;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import java.net.URI;
 import java.util.*;
 
@@ -45,6 +46,7 @@ public final class StreamingConfigurationCodec
             case SHOUTCAST_V1 -> new ShoutcastV1Configuration();
             case RDIOSCANNER_CALL -> new RdioScannerConfiguration();
             case OPENMHZ -> new OpenMHzConfiguration();
+            case P25_REFLECTOR -> new P25ReflectorConfiguration();
             case RADIORESOLVE -> new RadioResolveConfiguration();
             default -> throw invalid("Choose a supported streaming provider");
         };
@@ -105,7 +107,9 @@ public final class StreamingConfigurationCodec
             catch(ReflectiveOperationException exception) { throw invalid("Unable to apply " + binding.field().label()); }
         }
         if(candidate.getName() == null || candidate.getName().isBlank()) throw invalid("Name is required");
-        if(candidate.getHost() != null && !candidate.getHost().isBlank())
+        if(candidate instanceof P25ReflectorConfiguration reflector)
+            reflector.validateListener();
+        else if(candidate.getHost() != null && !candidate.getHost().isBlank())
         {
             validateHost(candidate);
             if(candidate instanceof RdioScannerConfiguration && changes.containsKey("host"))
@@ -113,7 +117,8 @@ public final class StreamingConfigurationCodec
         }
         if(candidate.isEnabled())
         {
-            if(!candidate.isValid() || candidate.getHost() == null || candidate.getHost().isBlank())
+            if(!candidate.isValid() || !(candidate instanceof P25ReflectorConfiguration) &&
+                (candidate.getHost() == null || candidate.getHost().isBlank()))
                 throw invalid("Complete the connection settings before enabling this destination");
             for(Binding binding: allowed.values())
             {
@@ -190,6 +195,15 @@ public final class StreamingConfigurationCodec
         List<Binding> fields = new ArrayList<>();
         fields.add(text("name", "Name", "Name", false));
         fields.add(flag("enabled", "Enable this destination", "isEnabled", "Enabled", false));
+        if(configuration instanceof P25ReflectorConfiguration)
+        {
+            fields.add(number("alias_list_id", "Alias List", "AliasListId", 1, 9007199254740991L, long.class, false));
+            fields.add(text("channel_configuration_id", "P25 source", "ChannelConfigurationId", false));
+            fields.add(number("port", "Directory HTTP port", "Port", 1, 65535, int.class, false));
+            fields.add(number("first_udp_port", "First UDP port", "FirstUdpPort", 1, 65535, int.class, false));
+            fields.add(number("last_udp_port", "Last UDP port", "LastUdpPort", 1, 65535, int.class, false));
+            return List.copyOf(fields);
+        }
         fields.add(text("host", "Server address", "Host", false));
         if(!(configuration instanceof RadioResolveConfiguration)) fields.add(number("maximum_recording_age", "Maximum queued call age (milliseconds)", "MaximumRecordingAge", 0,
             604800000L, long.class, true));

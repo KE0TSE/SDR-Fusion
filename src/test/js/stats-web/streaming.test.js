@@ -10,6 +10,9 @@ async function main() {
   const modulePath = process.argv[2] || path.join(root, 'stats-web/assets/features/streaming.js');
   const { streamingDeliveryMetrics } = await import(pathToFileURL(modulePath).href);
   const baseKeys = ['queued', 'sent', 'aged_off', 'errors'];
+  const reflector = streamingDeliveryMetrics({ provider: 'P25_REFLECTOR' });
+  assert.deepEqual(reflector.map(([key]) => key), baseKeys);
+  assert.deepEqual(reflector.map(([,label]) => label), ['Queued voice blocks', 'Calls sent', 'Stale voice blocks', 'Errors']);
   for (const provider of ['BROADCASTIFY_CALL', 'BROADCASTIFY_CALL_SITE']) {
     for (const duplicate_rejected of [null, 0, 12345]) {
       const definitions = streamingDeliveryMetrics({ provider, duplicate_rejected, errors: 2, attention: true });

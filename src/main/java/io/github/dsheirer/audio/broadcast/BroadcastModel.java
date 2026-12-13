@@ -20,9 +20,13 @@ package io.github.dsheirer.audio.broadcast;
 
 import io.github.dsheirer.alias.AliasModel;
 import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorBroadcaster;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.audio.broadcast.radioresolve.RadioResolveBroadcaster;
+import io.github.dsheirer.controller.channel.Channel;
 import io.github.dsheirer.metadata.site.SiteMetadataEvent;
 import io.github.dsheirer.metadata.site.SiteMetadataListener;
+import io.github.dsheirer.module.decode.p25.audio.P25VoiceEvent;
 import io.github.dsheirer.preference.UserPreferences;
 import io.github.dsheirer.sample.Broadcaster;
 import io.github.dsheirer.sample.Listener;
@@ -32,6 +36,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -40,6 +45,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -65,6 +71,8 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
     private Broadcaster<BroadcastEvent> mBroadcastEventBroadcaster = new Broadcaster<>();
     private transient BroadcastEventListener mBroadcastEventListener = new BroadcastEventListener();
     private UserPreferences mUserPreferences;
+    private BooleanSupplier mNetworkAccess = () -> false;
+    private volatile List<P25ReflectorBroadcaster> mReflectors = List.of();
     private volatile boolean mClosed;
     private volatile boolean mCleanupFailed;
     private java.util.concurrent.ScheduledFuture<?> mRecordingDeletionMonitor;
@@ -132,6 +140,7 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
         synchronized(mBroadcasterLifecycleLock)
         {
             mClosed = true;
+            mReflectors = List.of();
             mBroadcasterGenerations.clear();
         }
         if(mRecordingDeletionMonitor != null) mRecordingDeletionMonitor.cancel(false);
@@ -334,6 +343,39 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
         return null;
     }
 
+    /** Reconcile after the configuration owner has published all models, including at startup. */
+    public void refreshReflectors(Collection<Channel> channels)
+    {
+        List<P25ReflectorBroadcaster> reflectors = new ArrayList<>();
+        for(var entry: mConfiguredBroadcasts)
+        {
+            if(entry.getAudioBroadcaster() instanceof P25ReflectorBroadcaster reflector)
+            {
+                var config = reflector.getBroadcastConfiguration();
+                boolean available = config.hasSource(channels);
+                Map<Integer,P25ReflectorConfiguration.Route> routes =
+                    available ? config.routes(mAliasModel.getAliases()) : Map.of();
+                reflector.update(routes, available);
+                if(!routes.isEmpty()) reflectors.add(reflector);
+            }
+        }
+        mReflectors = List.copyOf(reflectors);
+    }
+
+    public void setNetworkAccess(BooleanSupplier networkAccess) { mNetworkAccess = networkAccess; }
+
+    boolean acceptsRecordings(BroadcastChannel route)
+    {
+        return !(getBroadcastConfiguration(route.getConfigurationId()) instanceof P25ReflectorConfiguration);
+    }
+
+    public boolean hasReflectors() { return !mReflectors.isEmpty(); }
+
+    public void receiveP25Voice(P25VoiceEvent event)
+    {
+        for(var reflector: mReflectors) reflector.offer(event);
+    }
+
     @Override
     public void receive(AudioRecording audioRecording)
     {
@@ -435,7 +477,7 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
      */
     protected AbstractAudioBroadcaster<?> createAudioBroadcaster(BroadcastConfiguration broadcastConfiguration)
     {
-        return BroadcastFactory.getBroadcaster(broadcastConfiguration, mAliasModel, mUserPreferences);
+        return BroadcastFactory.getBroadcaster(broadcastConfiguration, mAliasModel, mUserPreferences, mNetworkAccess);
     }
 
     /**

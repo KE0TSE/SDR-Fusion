@@ -9,6 +9,8 @@ import io.github.dsheirer.alias.Alias;
 import io.github.dsheirer.alias.AliasConfigurationSnapshot;
 import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
 import io.github.dsheirer.audio.broadcast.broadcastify.*;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorBroadcaster;
 import io.github.dsheirer.configuration.ConfigurationManager;
 import io.github.dsheirer.configuration.ConfigurationEditVersion;
 import io.github.dsheirer.service.radioreference.RadioReferenceGateway.UserFeed;
@@ -30,13 +32,14 @@ public final class StreamingAdministrationService
 
     public record Status(String configurationId, String name, String provider, String providerLabel, boolean enabled,
                          String state, String stateLabel, boolean attention, String lastError,
-                         Integer queued, Integer sent, Integer agedOff, Integer errors, Integer duplicateRejected) {}
+                         Integer queued, Integer sent, Integer agedOff, Integer errors, Integer duplicateRejected,
+                         P25ReflectorBroadcaster.Status reflector) {}
     public record Catalog(List<Status> destinations) {}
     public record Entry(String editRevision, StreamingConfigurationCodec.Definition destination, Status status,
                         References references) {}
     public record References(int aliases, List<ListReference> aliasLists) {}
     public record ListReference(long id, String name, boolean unmatched, boolean newAliases) {}
-    public record Site(String configurationId, String name, long aliasListId, String aliasListName) {}
+    public record Site(String configurationId, String name, long aliasListId, String aliasListName, boolean p25, boolean conventional) {}
     public record Options(List<StreamingConfigurationCodec.Provider> providers, List<Site> sites) {}
     public record AliasRow(long id, String name, long aliasListId, String aliasListName, String identifier, boolean assigned) {}
     public record AliasPage(String revision, List<AliasRow> items, int total, int offset, int limit) {}
@@ -56,13 +59,17 @@ public final class StreamingAdministrationService
         return admitted(() -> onConfigurationThread(() ->
         {
             List<Site> sites = new ArrayList<>();
-            for(var list: mConfigurationManager.getAliasModel().aliasListDefinitions())
-                for(var channel: BroadcastifyCallSiteConfiguration.eligibleChannels(
-                    mConfigurationManager.getChannelModel().getChannels(), list))
+            for(var channel: mConfigurationManager.getChannelModel().getChannels())
+            {
+                var list = mConfigurationManager.getAliasModel().getAliasListDefinition(channel.getAliasListId());
+                boolean p25 = P25ReflectorConfiguration.eligible(channel);
+                boolean site = BroadcastifyCallSiteConfiguration.isEligibleChannel(channel, list);
+                if(list != null && (site || p25))
                     sites.add(new Site(channel.getConfigurationId(),
                         String.join(" · ", Objects.toString(channel.getSystem(), ""),
                             Objects.toString(channel.getSite(), ""), Objects.toString(channel.getName(), "")),
-                        list.getId(), list.getName()));
+                        list.getId(), list.getName(), p25, !site));
+            }
             return new Options(StreamingConfigurationCodec.providers(), sites);
         }));
     }
@@ -120,9 +127,11 @@ public final class StreamingAdministrationService
             throw new IllegalArgumentException("Invalid alias search");
         return admitted(() -> onConfigurationThread(() ->
         {
-            require(id);
+            BroadcastConfiguration destination = require(id);
             String term = search.toLowerCase(Locale.ROOT);
             List<Alias> filtered = mConfigurationManager.getAliasModel().getAliases().stream()
+                .filter(alias -> !(destination instanceof P25ReflectorConfiguration reflector) ||
+                    reflector.accepts(alias) || alias.hasBroadcastConfiguration(id))
                 .filter(alias -> !assignedOnly || alias.hasBroadcastConfiguration(id))
                 .filter(alias -> term.isEmpty() || (Objects.toString(alias.getName(), "") + " " +
                     Objects.toString(alias.getAliasListName(), "") + " " + Objects.toString(alias.getMatchIdentifier(), ""))
@@ -232,6 +241,12 @@ public final class StreamingAdministrationService
         if(mConfigurationManager.getBroadcastModel().getBroadcastConfigurations().stream().anyMatch(item ->
             !item.getConfigurationId().equals(candidate.getConfigurationId()) && Objects.equals(item.getName(), candidate.getName())))
             throw new IllegalArgumentException("A destination with this name already exists");
+        if(candidate instanceof P25ReflectorConfiguration reflector)
+        {
+            if(reflector.isEnabled() && !reflector.hasSource(mConfigurationManager.getChannelModel().getChannels()))
+                throw new IllegalArgumentException("Choose a local P25 source from the selected Alias List");
+            reflector.setReservations(reflector.reserve(mConfigurationManager.createDetachedAliasConfigurationSnapshot()));
+        }
         if(candidate.isEnabled() && candidate instanceof BroadcastifyCallSiteConfiguration site &&
             !site.hasValidSiteSelection(mConfigurationManager.getAliasModel(), mConfigurationManager.getChannelModel().getChannels()))
             throw new IllegalArgumentException("Choose an eligible Alias List and trunked site before enabling this destination");
@@ -263,7 +278,8 @@ public final class StreamingAdministrationService
             sender == null ? null : sender.getAudioErrorCount(), sender != null &&
                 (configuration.getBroadcastServerType() == BroadcastServerType.BROADCASTIFY_CALL ||
                     configuration.getBroadcastServerType() == BroadcastServerType.BROADCASTIFY_CALL_SITE) ?
-                sender.getDuplicateRejectedAudioCount() : null);
+                sender.getDuplicateRejectedAudioCount() : null,
+            sender instanceof P25ReflectorBroadcaster reflector ? reflector.status() : null);
     }
 
     private BroadcastConfiguration require(String id)
@@ -276,7 +292,8 @@ public final class StreamingAdministrationService
     }
     /** Saved content only: sender state and changes to other destinations do not invalidate an editor. */
     private static String editRevision(BroadcastConfiguration configuration)
-    { return ConfigurationEditVersion.of(configuration); }
+    { return ConfigurationEditVersion.of(configuration instanceof P25ReflectorConfiguration ?
+        StreamingConfigurationCodec.view(configuration) : configuration); }
     private static void requireEditRevision(BroadcastConfiguration configuration, String expected)
     {
         if(!editRevision(configuration).equals(expected))

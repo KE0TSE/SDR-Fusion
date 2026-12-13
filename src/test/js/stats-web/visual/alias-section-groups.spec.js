@@ -50,6 +50,8 @@ for (const theme of ['light', 'dark']) {
       await editor.getByRole('tab', { name: 'Call Handling', exact: true }).click();
       await expectIndependentGroups(page, editor, ['Scan list membership', 'Recording', 'Streaming destinations']);
       const streaming = editor.getByRole('group', { name: 'Streaming destinations', exact: true });
+      await expect(streaming.getByText('County Reflector', { exact:true })).toBeVisible();
+      await expect(streaming.getByText('Transit Reflector', { exact:true })).toBeHidden();
       const streamAs = streaming.getByRole('spinbutton', { name: 'Stream as talkgroup' });
       await expect(streamAs).toBeVisible();
       const fieldBox = await streamAs.boundingBox();
@@ -70,6 +72,7 @@ for (const theme of ['light', 'dark']) {
       const defaults = page.getByRole('dialog', { name: /Call Handling Defaults/ });
       for (const tab of ['Unmatched Calls', 'New Aliases']) {
         await defaults.getByRole('tab', { name: tab, exact: true }).click();
+        await expect(defaults.getByText(/Reflector/)).toHaveCount(0);
         await expectIndependentGroups(page, defaults, ['Recording', 'Scan List', 'Streaming']);
       }
       await page.keyboard.press('Escape');

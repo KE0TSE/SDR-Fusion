@@ -129,6 +129,12 @@ public class EncryptionSyncParameters implements IEncryptionSyncParameters
         return mMessageIndicator;
     }
 
+    /** Explicit over-the-air clear signaling, excluding the all-zero compatibility fallback used for playback. */
+    public boolean isExplicitlyClear()
+    {
+        return isValid() && getMessage().getInt(ALGORITHM_ID) == Encryption.UNENCRYPTED.getValue();
+    }
+
     public EncryptionKeyIdentifier getEncryptionKey()
     {
         if(mEncryptionKey == null)

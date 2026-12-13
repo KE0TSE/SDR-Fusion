@@ -21,8 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.dsheirer.alias.AliasList;
+import io.github.dsheirer.audio.call.AudioActivityCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEventType;
+import io.github.dsheirer.audio.call.CallAttribution;
 import io.github.dsheirer.audio.call.CallEncryptionEvidence;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.CallLegSource;
@@ -39,6 +41,8 @@ import io.github.dsheirer.channel.state.State;
 import io.github.dsheirer.configuration.ChannelConfigurationPolicy;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.identifier.encryption.EncryptionKeyIdentifier;
+import io.github.dsheirer.module.decode.p25.identifier.radio.APCO25RadioIdentifier;
+import io.github.dsheirer.module.decode.p25.identifier.talkgroup.APCO25Talkgroup;
 import io.github.dsheirer.module.decode.p25.phase1.message.hdu.HDUMessage;
 import io.github.dsheirer.module.decode.p25.phase1.message.hdu.HeaderData;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
@@ -420,6 +424,12 @@ class P25P1AudioModuleTest
         };
         List<AudioCallEvent> events = new ArrayList<>();
         module.setAudioCallEventListener(events::add);
+        List<P25VoiceEvent> live = new ArrayList<>();
+        module.setVoiceListener(live::add, () -> true);
+        var attribution = new CallAttribution("imbe");
+        attribution.updateSource(APCO25RadioIdentifier.createFrom(101));
+        module.activityCallBound(new AudioActivityCallEvent(attribution.token(), 0, attribution));
+        module.getIdentifierCollection().update(APCO25Talkgroup.create(56_132));
 
         try
         {
@@ -437,6 +447,8 @@ class P25P1AudioModuleTest
                 .map(VoiceFrameFingerprint::compute).toList();
             module.receive(voice);
 
+            assertEquals(encrypted ? 0 : 1, live.size(), "Locally decrypted voice must stay off live outputs");
+            if(!encrypted) assertArrayEquals(new byte[18], live.getFirst().ldu().copyIMBEFrames().getFirst());
             List<Long> timestamps = events.stream()
                 .filter(event -> event.eventType() == AudioCallEventType.AUDIO_FRAME)
                 .map(AudioCallEvent::voiceFrameTimestamp).toList();

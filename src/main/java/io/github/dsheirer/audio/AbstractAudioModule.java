@@ -800,6 +800,12 @@ public abstract class AbstractAudioModule extends Module implements IAudioCallPr
         mAudioCallEventListener = null;
     }
 
+    /** Reuse the producer's immutable call metadata without rebuilding it for an encoded voice observer. */
+    protected final AudioCallSnapshot getLastPublishedAudioCallSnapshot()
+    {
+        return mLastPublishedAudioCallSnapshot;
+    }
+
     private AudioCallSnapshot getCurrentAudioCallSnapshot()
     {
         return createSnapshot(mCurrentAudioCall, mCurrentAudioCallId, mCurrentLinkedAudioCallId);

@@ -22,6 +22,8 @@ package io.github.dsheirer.audio.broadcast;
 import static io.github.dsheirer.test.BroadcastRouteTestSupport.route;
 
 import io.github.dsheirer.alias.Alias;
+import io.github.dsheirer.alias.AliasModel;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.alias.AliasListDefinition;
 import io.github.dsheirer.alias.AliasListFamily;
@@ -481,6 +483,44 @@ public class AudioStreamingManagerTest
         {
             manager.stop();
             cleanupStreamingDirectory(userPreferences.getDirectoryPreference().getDirectoryStreaming());
+        }
+    }
+
+    @Test
+    void reflectorAssignmentsDoNotScheduleMp3Encoding()
+    {
+        var preferences = new UserPreferences();
+        var scheduler = new ManualStreamingScheduler();
+        try(var model = new BroadcastModel(new AliasModel(), preferences, false))
+        {
+            var manager = new AudioStreamingManager(model, BroadcastFormat.MP3, preferences, null, scheduler,
+                (call, path, prefs, identifiers) -> { throw new AssertionError("Unexpected encoder invocation"); });
+            try
+            {
+                manager.start();
+                var call = getCompletedAudioCall();
+                var reflector = new P25ReflectorConfiguration();
+                reflector.setConfigurationId(route("Stream B").getConfigurationId());
+                reflector.setName("Stream B");
+                model.addBroadcastConfiguration(reflector);
+                // Stream C still needs the completed recording.
+                manager.receive(call);
+                assertEquals(1, manager.getQueueStatus().retainedCalls());
+                var other = new P25ReflectorConfiguration();
+                other.setConfigurationId(route("Stream C").getConfigurationId());
+                other.setName("Stream C");
+                model.addBroadcastConfiguration(other);
+                manager.receive(call);
+                assertEquals(1, manager.getQueueStatus().retainedCalls());
+            }
+            finally
+            {
+                manager.stop();
+            }
+        }
+        finally
+        {
+            scheduler.shutdownNow();
         }
     }
 

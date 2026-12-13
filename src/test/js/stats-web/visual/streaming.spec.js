@@ -143,6 +143,35 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
     if (healthReports) definition.settings.health_reports = true;
     const status={configuration_id:'destination',name:'County Calls',provider,provider_label:providerLabel,
       enabled:true,state:'CONNECTED',state_label:'Connected',queued:3,sent:128,aged_off:0,duplicate_rejected:4,errors:0,last_error:null,attention:false};
+    const optionsData = {providers:[{id:provider,label:providerLabel,connection_test:true,fields}],sites:[]};
+    if (provider === 'P25_REFLECTOR') {
+      const port = (key, label) => ({key, label, type:'number', minimum:1, maximum:65535});
+      status.provider_label = 'Private P25 Reflector';
+      definition.settings = {name:'County Dispatch', enabled:true, alias_list_id:7, channel_configuration_id:'north',
+        port:40999, first_udp_port:41000, last_udp_port:41999};
+      definition.configured_credentials = [];
+      status.name = definition.settings.name;
+      status.reflector = {directory_port:40999, clients:1, talkgroups:[
+        {name:'Dispatch 1', talkgroup:100, port:41000, clients:1},
+        {name:'Dispatch 51', talkgroup:150, port:41001, clients:0}
+      ]};
+      optionsData.sites = [
+        {alias_list_id:7, alias_list_name:'County Public Safety', configuration_id:'north', name:'North Ridge', p25:true, conventional:false},
+        {alias_list_id:8, alias_list_name:'Transit', configuration_id:'west', name:'West Terminal', p25:false},
+        {alias_list_id:7, alias_list_name:'County Public Safety', configuration_id:'other', name:'Other source', p25:false},
+        {alias_list_id:7, alias_list_name:'County Public Safety', configuration_id:'local', name:'Local conventional', p25:true, conventional:true}
+      ];
+      const list = {key:'alias_list_id',label:'Alias List',type:'number',minimum:1,maximum:10000};
+      const source = label => ({key:'channel_configuration_id',label,type:'text'});
+      optionsData.providers = [
+        {id:'BROADCASTIFY_CALL', label:'Broadcastify Calls', fields},
+        {id:'BROADCASTIFY_CALL_SITE', label:'Broadcastify Calls (Trunked Site)', fields:[...fields,list,source('Trunked site')]},
+        {id:provider, label:status.provider_label, connection_test:false, fields:[
+          ...fields.slice(0,2), list, source('P25 source'),
+          port('port','Directory HTTP port'), port('first_udp_port','First UDP port'), port('last_udp_port','Last UDP port')
+        ]}
+      ];
+    }
     let assignments=new Set([1,51]);
     const aliases=Array.from({length:aliasCount},(_,i)=>({id:i+1,name:`Dispatch ${i+1}`,identifier:String(100+i),alias_list_id:7,alias_list_name:'County Public Safety'}));
     const calls=[];
@@ -172,7 +201,11 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
         return {items:window.streamingTest.feedMode==='empty'?[]:structuredClone(window.streamingTest.feeds)};
       }
       if(suffix==='/feeds'&&options.method==='POST') return {configuration_id:'destination'};
-      if(suffix==='/options') return {providers:[{id:provider,label:providerLabel,connection_test:true,fields}],sites:[]};
+      if(suffix==='/options') return optionsData;
+      if(provider==='P25_REFLECTOR' && suffix.startsWith('/templates/')) return {
+        provider:suffix.split('/').at(-1), configured_credentials:[], settings:{
+          name:'', enabled:false, alias_list_id:0, channel_configuration_id:null, port:40999, first_udp_port:41000, last_udp_port:41999}
+      };
       if(suffix.startsWith('/templates/')) return {...structuredClone(definition),settings:{...definition.settings,name:'',enabled:false},configured_credentials:[]};
       if(suffix==='/test') return {success:true,message:'Connection accepted'};
       if(suffix==='/destination'&&options.method==='DELETE') {
@@ -696,6 +729,72 @@ test('alias assignment workspace stays usable in dark mobile layout',async({page
   expect(await modal.evaluate(element=>element.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(modal).toHaveScreenshot('streaming-aliases-dark-mobile.png');
 });
+
+test('create a private P25 reflector without offering conventional channels to trunked-site providers', async ({ page }) => {
+  await install(page, 'light', true, true, 60, 'P25_REFLECTOR');
+  await page.getByRole('button', {name:'Add destination',exact:true}).click();
+  const modal = page.getByRole('dialog');
+  const provider = modal.getByLabel('Provider', {exact:true});
+  await provider.selectOption('BROADCASTIFY_CALL_SITE');
+  await modal.locator('select[name="alias_list_id"]').selectOption('7');
+  await expect(modal.locator('select[name="channel_configuration_id"] option')).toHaveText(['Choose…','North Ridge','Other source']);
+  await provider.selectOption('P25_REFLECTOR');
+  await modal.getByLabel('Name', {exact:true}).fill('County Dispatch');
+  await modal.locator('select[name="alias_list_id"]').selectOption('7');
+  await modal.locator('select[name="channel_configuration_id"]').selectOption('north');
+  await modal.getByRole('button', {name:'Add destination',exact:true}).click();
+  await expect(modal.getByRole('button', {name:'Aliases',exact:true})).toBeEnabled();
+  expect(await page.evaluate(() => window.streamingTest.calls.find(([,o])=>o.method==='POST')[1].body))
+    .toEqual({provider:'P25_REFLECTOR', settings:{name:'County Dispatch', alias_list_id:7, channel_configuration_id:'north'}});
+});
+
+for (const [theme, viewport] of [['light', {width:1440,height:1000}], ['dark', {width:320,height:740}]]) {
+  test(`private P25 reflector uses saved source, assignments and directory in ${theme}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await install(page, theme, false, true, 60, 'P25_REFLECTOR');
+    await page.getByRole('button', {name:'County Dispatch', exact:true}).click();
+    const modal = page.getByRole('dialog');
+    await expect(modal.getByText(/confirmed clear P25 Phase 1/)).toBeVisible();
+    await expect(modal.getByText(/private network with a firewall/)).toBeVisible();
+    await expect(modal.locator('input[name="host"]')).toHaveCount(0);
+    await expect(modal.getByLabel('API key')).toHaveCount(0);
+    await expect(modal.locator('select[name="alias_list_id"] option')).toHaveText(['Choose…', 'County Public Safety']);
+    await modal.locator('select[name="alias_list_id"]').selectOption('');
+    await modal.locator('select[name="alias_list_id"]').selectOption('7');
+    const sites = modal.locator('select[name="channel_configuration_id"]');
+    await expect(sites.locator('option')).toHaveText(['Choose…','North Ridge','Local conventional']);
+    await sites.selectOption('local');
+    await test.info().attach('reflector-settings', {body:await modal.screenshot(), contentType:'image/png'});
+    await modal.getByRole('button', {name:'Save settings'}).click();
+    await expect(modal.locator('.ui-form-submit')).toBeHidden();
+    expect(await page.evaluate(() => window.streamingTest.calls.find(([,o])=>o.method==='PUT')[1].body.settings))
+      .toEqual({channel_configuration_id:'local'});
+    await modal.getByRole('button', {name:'Aliases',exact:true}).click();
+    await modal.getByRole('checkbox', {name:'Send Dispatch 2 to this destination', exact:true}).check();
+    await modal.getByRole('button', {name:'Save assignments'}).click();
+    await expect(modal.locator('.ui-form-submit')).toBeHidden();
+    expect(await page.evaluate(() => window.streamingTest.calls.find(([,o])=>o.method==='POST')[1].body))
+      .toEqual({revision:'assignments-1', add:[2], remove:[]});
+    await page.evaluate(() => window.streamingTest.status.reflector.talkgroups.push(
+      {name:'Dispatch 2',talkgroup:101,port:41002,clients:0}));
+    await modal.getByRole('button', {name:'Status',exact:true}).click();
+    const url = modal.getByLabel('Private directory URL');
+    await expect(url).toHaveValue(`http://${new URL(page.url()).hostname}:40999/P25Hosts.json`);
+    await expect(url).toHaveAttribute('readonly');
+    await expect(modal.locator('dl.ui-fact-list dd')).toHaveText([
+      'Dispatch 1 · UDP 41000 · 1 client', 'Dispatch 51 · UDP 41001 · 0 clients', 'Dispatch 2 · UDP 41002 · 0 clients']);
+    await expect(modal.locator('dl.ui-fact-list dt')).toHaveText(['TG 100','TG 150','TG 101']);
+    expect(await modal.evaluate(element=>element.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await test.info().attach('reflector-status', {body:await modal.screenshot(), contentType:'image/png'});
+    await page.evaluate(() => { window.streamingTest.status.reflector.talkgroups = []; });
+    await modal.getByRole('button', {name:'Refresh status',exact:true}).click();
+    await expect(modal.getByText(/Assign talkgroups in Aliases/)).toBeVisible();
+    await page.evaluate(() => Object.assign(window.streamingTest.status, {state:'ERROR', state_label:'Error', attention:true}));
+    await modal.getByRole('button', {name:'Refresh status',exact:true}).click();
+    await expect(modal.getByText(/directory and UDP ports are available/)).toBeVisible();
+    await expect(url).toHaveCount(0);
+  });
+}
 
 test('new destinations enable assignment tabs only after saving',async({page})=>{
   await install(page,'light',true);

@@ -15,6 +15,7 @@ import io.github.dsheirer.alias.Alias;
 import io.github.dsheirer.alias.AliasConfigurationSnapshot;
 import io.github.dsheirer.alias.AliasListDefinition;
 import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.configuration.ConfigurationSnapshot;
 import io.github.dsheirer.configuration.ConfigurationSnapshotValidator;
 import io.github.dsheirer.configuration.ChannelConfigurationSnapshot;
@@ -148,11 +149,20 @@ public final class ConfigurationRepository
     public synchronized AliasConfigurationSnapshot commitAliasConfiguration(AliasConfigurationSnapshot proposed)
         throws IOException, SQLException
     {
+        return commitAliasConfiguration(proposed, List.of());
+    }
+
+    /** Reserve new reflector ports atomically with the Alias routes that first need them. */
+    public synchronized AliasConfigurationSnapshot commitAliasConfiguration(AliasConfigurationSnapshot proposed,
+        List<P25ReflectorConfiguration> updatedReflectors) throws IOException, SQLException
+    {
         AliasConfigurationSnapshot detached = AliasConfigurationSnapshot.detachedCopyOf(proposed);
         return inTransaction(connection ->
         {
             mAliasStore.synchronizeAliases(connection, detached.aliases(), detached.definitions());
             mScanListStore.synchronizeConfiguration(connection, detached.scanLists());
+            for(var reflector: updatedReflectors)
+                mChannelAndBroadcastStore.updateReflectorPorts(connection, reflector);
             return loadAliasConfiguration(connection);
         });
     }

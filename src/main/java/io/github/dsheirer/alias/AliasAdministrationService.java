@@ -13,6 +13,7 @@ package io.github.dsheirer.alias;
 
 import io.github.dsheirer.alias.id.AliasID;
 import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.alias.id.dcs.Dcs;
 import io.github.dsheirer.alias.id.radio.Radio;
 import io.github.dsheirer.alias.id.radio.RadioRange;
@@ -224,7 +225,8 @@ public final class AliasAdministrationService
             List<BroadcastDestination> streams = mConfigurationManager.getBroadcastModel()
                 .getBroadcastConfigurations().stream()
                 .map(configuration -> new BroadcastDestination(configuration.getConfigurationId(),
-                    configuration.getName()))
+                    configuration.getName(), configuration instanceof P25ReflectorConfiguration reflector ?
+                        reflector.getAliasListId() : null))
                 .sorted(Comparator.comparing(BroadcastDestination::name, String.CASE_INSENSITIVE_ORDER))
                 .toList();
             return new Options(revision(), copyDefinition(definition), AliasMatchRegistry.allowed(definition), icons,
@@ -1987,7 +1989,7 @@ public final class AliasAdministrationService
         }
     }
 
-    public record BroadcastDestination(String configurationId, String name)
+    public record BroadcastDestination(String configurationId, String name, Long p25AliasListId)
     {
     }
 

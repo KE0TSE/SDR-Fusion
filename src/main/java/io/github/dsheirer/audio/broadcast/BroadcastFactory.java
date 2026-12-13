@@ -19,6 +19,8 @@
 package io.github.dsheirer.audio.broadcast;
 
 import io.github.dsheirer.alias.AliasModel;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorBroadcaster;
 import io.github.dsheirer.audio.broadcast.broadcastify.BroadcastifyCallBroadcaster;
 import io.github.dsheirer.audio.broadcast.broadcastify.BroadcastifyCallConfiguration;
 import io.github.dsheirer.audio.broadcast.broadcastify.BroadcastifyCallSiteConfiguration;
@@ -40,6 +42,7 @@ import io.github.dsheirer.audio.convert.InputAudioFormat;
 import io.github.dsheirer.audio.convert.MP3Setting;
 import io.github.dsheirer.audio.convert.MP3SilenceGenerator;
 import io.github.dsheirer.preference.UserPreferences;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,10 +61,13 @@ public class BroadcastFactory
      * @return configured broadcaster or null
      */
     public static AbstractAudioBroadcaster getBroadcaster(BroadcastConfiguration configuration, AliasModel aliasModel,
-                                                          UserPreferences userPreferences)
+                                                          UserPreferences userPreferences, BooleanSupplier networkAccess)
     {
         if(configuration != null)
         {
+            if(configuration instanceof P25ReflectorConfiguration reflector)
+                return new P25ReflectorBroadcaster(reflector, networkAccess);
+
             InputAudioFormat inputAudioFormat = userPreferences.getMP3Preference().getAudioSampleRate();
             MP3Setting mp3Setting = userPreferences.getMP3Preference().getMP3Setting();
 
@@ -117,6 +123,8 @@ public class BroadcastFactory
     {
         switch(serverType)
         {
+            case P25_REFLECTOR:
+                return new P25ReflectorConfiguration();
             case BROADCASTIFY_CALL:
                 return new BroadcastifyCallConfiguration(format);
             case BROADCASTIFY_CALL_SITE:

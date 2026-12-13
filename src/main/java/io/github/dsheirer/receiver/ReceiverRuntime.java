@@ -269,6 +269,7 @@ public final class ReceiverRuntime implements AutoCloseable
         mWebServices.setManagedRecordingCatalog(mRecordingCatalog);
         mWebServices.setManagedRecordingTranscriptionService(mTranscription);
         mWebServer = new StatsWebServerService(mPreferences, mWebServices);
+        mConfiguration.getBroadcastModel().setNetworkAccess(() -> mWebServer.getRuntimeState().anyIpEnabled());
 
         mCalls = new AudioCallCoordinator(mRecording, mStreaming, mWebServices::receive,
             mActivity::receiveResolvedCall, mCallDiagnostics,

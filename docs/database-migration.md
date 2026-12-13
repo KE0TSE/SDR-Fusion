@@ -280,7 +280,7 @@ ambiguous markerless state instead of guessing which build produced it.
 Migration steps form one ordered chain:
 
 ```text
-format 2 (Alpha 12 family) -> format 3 -> format 4 -> format 5 -> format 6 -> format 7 -> format 8 -> format 9 -> format 10 -> format 11 -> format 12 -> format 13 -> format 14 -> format 15 -> format 16 -> format 17 -> format 18 -> format 19 -> format 20 -> format 21 -> format 22 -> format 23 -> format 24 -> format 25 -> format 26 -> format 27 -> format 28 -> format 29 -> format 30 -> format 31 -> format 32 -> format 33 -> format 34 -> format 35 -> format 36 -> format 37 -> format 38 -> format 39 -> format 40 -> format 41 -> format 42 -> format 43 -> format 44 -> format 45 -> format 46 -> format 47 -> format 48 -> format 49 -> format 50 -> format 51 -> format 52 -> format 53 -> format 54 -> format 55 -> format 56 -> format 57 -> format 58 -> format 59 -> format 60 -> format 61 -> format 62 -> format 63 -> format 64 -> format 65 -> format 66 -> format 67 -> format 68 -> format 69 -> format 70 -> format 71 -> format 72 -> format 73 -> format 74 -> format 75 -> format 76 -> format 77 -> format 78 -> format 79 -> format 80 (current)
+format 2 (Alpha 12 family) -> format 3 -> format 4 -> format 5 -> format 6 -> format 7 -> format 8 -> format 9 -> format 10 -> format 11 -> format 12 -> format 13 -> format 14 -> format 15 -> format 16 -> format 17 -> format 18 -> format 19 -> format 20 -> format 21 -> format 22 -> format 23 -> format 24 -> format 25 -> format 26 -> format 27 -> format 28 -> format 29 -> format 30 -> format 31 -> format 32 -> format 33 -> format 34 -> format 35 -> format 36 -> format 37 -> format 38 -> format 39 -> format 40 -> format 41 -> format 42 -> format 43 -> format 44 -> format 45 -> format 46 -> format 47 -> format 48 -> format 49 -> format 50 -> format 51 -> format 52 -> format 53 -> format 54 -> format 55 -> format 56 -> format 57 -> format 58 -> format 59 -> format 60 -> format 61 -> format 62 -> format 63 -> format 64 -> format 65 -> format 66 -> format 67 -> format 68 -> format 69 -> format 70 -> format 71 -> format 72 -> format 73 -> format 74 -> format 75 -> format 76 -> format 77 -> format 78 -> format 79 -> format 80 -> format 81 -> format 82 -> format 83 (current)
 ```
 
 Each step owns exactly one `N -> N+1` transformation. The runner repeatedly applies the next registered step until it
@@ -526,6 +526,16 @@ It changes no table, column, or index. Populated format-81 fixtures, exact role 
 unchanged-history checks cover the conversion. Format 82 requires the identity list even when it is empty;
 missing or malformed critical association/ambiguity metadata is refused instead of silently enabling serial
 following with fresh defaults. Normal startup remains validation-only.
+
+The format 82-to-83 step allows a private P25 reflector service and its stable talkgroup port reservations in
+`configuration_broadcast_stream.config_json`. Existing alias assignments continue to determine which talkgroups
+are active. The update creates no services or assignments and preserves every saved provider payload, setting,
+recording and Activity row. An older build refuses format 83 before it can discard the new provider type.
+
+As in format 77-to-78, only the two matching format markers change in one transaction. The migrator refuses a
+missing or mismatched companion. The table and index definitions stay identical. The step uses the existing
+bounded configuration workspace and journal pages, with no additional copy or work proportional to retained
+history. The populated format-82 fixture remains supported. Fresh profiles start at format 83.
 
 ## Shared Upgrade And Import Boundary
 
@@ -1268,7 +1278,7 @@ supported. Catalog format 13 adds `skipped` to the transcription status choices.
 destination alias receive this state when saved and do not enter the pending-work index. The adjacent 12-to-13 step
 widens only that status constraint; it preserves every retained row, state, counter and physical index without a
 history scan. The populated format-12 fixture remains supported. The main application database is independently at
-format 82; recording-catalog migrations do not change it. Recognized older catalogs are updated in one transaction
+format 83. Recording-catalog migrations do not change it. Recognized older catalogs are updated in one transaction
 at the pre-receiver setup boundary under the same manual-backup policy, without an additional automatic upgrade
 backup. Normal catalog startup validates only. A catalog upgrade failure offers retry or continuation with
 Managed Recordings unavailable, so optional catalog trouble does not prevent ordinary receiving.

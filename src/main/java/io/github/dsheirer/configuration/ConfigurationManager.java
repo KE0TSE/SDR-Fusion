@@ -27,6 +27,8 @@ import io.github.dsheirer.alias.AliasModel;
 import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
 import io.github.dsheirer.audio.broadcast.BroadcastModel;
 import io.github.dsheirer.audio.broadcast.StreamingAdministrationService;
+import io.github.dsheirer.audio.broadcast.StreamingConfigurationCodec;
+import io.github.dsheirer.audio.broadcast.p25.P25ReflectorConfiguration;
 import io.github.dsheirer.channel.ChannelAdministrationService;
 import io.github.dsheirer.controller.channel.Channel;
 import io.github.dsheirer.controller.channel.ChannelConfigurationChangeNotification;
@@ -136,6 +138,7 @@ public class ConfigurationManager implements AutoCloseable
         mChannelModel = new ChannelModel();
         mChannelProcessingManager = new ChannelProcessingManager(eventLogManager, mTunerManager, mAliasModel,
             mUserPreferences);
+        mChannelProcessingManager.setP25VoiceListener(mBroadcastModel::receiveP25Voice, mBroadcastModel::hasReflectors);
         mChannelAdministrationService = new ChannelAdministrationService(this);
         mStreamingAdministrationService = new StreamingAdministrationService(this);
         mRadioReferenceImportService = new RadioReferenceImportService(mRadioReferenceDirectoryService, this);
@@ -174,7 +177,10 @@ public class ConfigurationManager implements AutoCloseable
             if(--mConfigurationTaskDepth == 0)
             {
                 if(completed && mInitialized && mChannelCatalogDirty)
+                {
+                    mBroadcastModel.refreshReflectors(mChannelModel.getChannels());
                     mChannelAdministrationService.publishCommittedCatalog();
+                }
                 mChannelCatalogDirty = false;
             }
         }
@@ -758,9 +764,30 @@ public class ConfigurationManager implements AutoCloseable
         Objects.requireNonNull(proposed, "Proposed Alias configuration cannot be null");
         Objects.requireNonNull(publication, "Alias publication cannot be null");
 
+        // Allocate on detached copies. A failed Alias save must not consume a UDP port.
+        List<P25ReflectorConfiguration> updated = new ArrayList<>();
+        for(BroadcastConfiguration stream: mBroadcastModel.getBroadcastConfigurations())
+        {
+            if(stream instanceof P25ReflectorConfiguration reflector)
+            {
+                var ports = reflector.reserve(proposed);
+                if(!ports.equals(reflector.getReservations()))
+                {
+                    var copy = (P25ReflectorConfiguration)StreamingConfigurationCodec.copy(reflector);
+                    copy.setReservations(ports);
+                    updated.add(copy);
+                }
+            }
+        }
         try
         {
-            return mConfigurationRepository.commitAliasConfiguration(proposed);
+            var committed = mConfigurationRepository.commitAliasConfiguration(proposed, updated);
+            for(var copy: updated)
+            {
+                var live = (P25ReflectorConfiguration)mBroadcastModel.getBroadcastConfiguration(copy.getConfigurationId());
+                live.setReservations(copy.getReservations());
+            }
+            return committed;
         }
         catch(Exception exception)
         {

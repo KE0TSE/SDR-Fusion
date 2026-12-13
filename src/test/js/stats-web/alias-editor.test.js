@@ -75,6 +75,7 @@ vm.runInContext(`
   ${functionSource('function aliasOptionLimit(options, name)')}
   ${functionSource('function aliasCloneOptionValue(value, configured, cloning, optionsTruncated)')}
   ${functionSource('function aliasStreamOptionSelected(selected, configured, editing, optionsTruncated)')}
+  ${functionSource('function aliasStreamAvailable(stream, listId, matcherType)')}
   ${functionSource('function aliasEditorDefaultOrder(view)')}
   ${functionSource('function aliasEditorOrder(view, query = currentAliasRoute())')}
   ${functionSource('function currentAliasRoute()')}
@@ -250,6 +251,14 @@ assert.equal(context.streamOptionSelected(true, false, false, true), true,
   'A clone must preserve a valid stream omitted by bounded suggestions.');
 assert.equal(context.streamOptionSelected(true, false, false, false), false,
   'A clone should not preserve a stream confirmed absent from the complete options response.');
+const reflector = { p25_alias_list_id: 7 };
+assert.equal(context.aliasStreamAvailable(reflector), false, 'A reflector cannot be an Alias List default');
+assert.equal(context.aliasStreamAvailable(reflector, 7), true, 'The matching list can assign a reflector in bulk');
+assert.equal(context.aliasStreamAvailable(reflector, 8, 'talkgroup:APCO25'), false);
+assert.equal(context.aliasStreamAvailable(reflector, 7, 'talkgroup:APCO25'), true);
+assert.equal(context.aliasStreamAvailable(reflector, 7, 'radio:APCO25'), false);
+assert.equal(context.aliasStreamAvailable(reflector, 7, 'talkgroup_range:APCO25'), false);
+assert.equal(context.aliasStreamAvailable({ p25_alias_list_id: null }), true);
 assert.deepEqual(JSON.parse(JSON.stringify(context.editorDefaultOrder('activity'))),
   { sort: 'signaling_observation_count', direction: 'desc' },
   'The Activity view must initially rank aliases by most signaling.');

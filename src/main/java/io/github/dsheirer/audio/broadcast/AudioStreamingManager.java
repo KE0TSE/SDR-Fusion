@@ -354,7 +354,7 @@ public class AudioStreamingManager
                 {
                     String routingKey = normalizeRoutingKey(broadcastChannel);
 
-                    if(routingKey != null)
+                    if(routingKey != null && acceptsRecordings(broadcastChannel))
                     {
                         frozenChannels.putIfAbsent(routingKey, broadcastChannel);
                     }
@@ -576,7 +576,13 @@ public class AudioStreamingManager
     private boolean isEligibleForStreaming(CompletedAudioCall completedAudioCall)
     {
         return mAudioRecordingListener != null && completedAudioCall.hasAudio() &&
-            completedAudioCall.snapshot().hasBroadcastChannels();
+            completedAudioCall.snapshot().hasBroadcastChannels() &&
+            completedAudioCall.snapshot().broadcastChannels().stream().anyMatch(this::acceptsRecordings);
+    }
+
+    private boolean acceptsRecordings(BroadcastChannel route)
+    {
+        return !(mAudioRecordingListener instanceof BroadcastModel model) || model.acceptsRecordings(route);
     }
 
     public StreamingQueueStatus getQueueStatus()

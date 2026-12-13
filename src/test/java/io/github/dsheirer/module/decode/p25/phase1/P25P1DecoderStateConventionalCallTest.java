@@ -60,6 +60,7 @@ import io.github.dsheirer.module.decode.p25.P25TrafficChannelManager;
 import io.github.dsheirer.module.decode.p25.P25CallStartEvent;
 import io.github.dsheirer.module.decode.p25.P25CallUpdateEvent;
 import io.github.dsheirer.module.decode.p25.audio.P25P1AudioModule;
+import io.github.dsheirer.module.decode.p25.audio.P25VoiceEvent;
 import io.github.dsheirer.module.decode.p25.identifier.channel.APCO25Channel;
 import io.github.dsheirer.module.decode.p25.identifier.channel.StandardChannel;
 import io.github.dsheirer.module.decode.p25.identifier.radio.APCO25RadioIdentifier;
@@ -82,6 +83,112 @@ import org.junit.jupiter.api.Test;
 
 class P25P1DecoderStateConventionalCallTest
 {
+    @Test
+    void liveGroupVoicePreservesOriginalLdusAndEndsOnceWithoutCodec()
+    {
+        try(Pipeline pipeline = new Pipeline())
+        {
+            List<P25VoiceEvent> events = new CopyOnWriteArrayList<>();
+            pipeline.audio.setVoiceListener(events::add, () -> true);
+            pipeline.receive(header(1_000L));
+            var first = voice(1_180L, 101);
+            var second = clearLdu2(1_360L);
+            pipeline.receive(first);
+            pipeline.receive(second);
+            assertEquals(2, events.size());
+            assertSame(first, events.getFirst().ldu());
+            assertSame(second, events.getLast().ldu());
+            pipeline.receive(terminator(1_400L));
+            pipeline.audio.stop();
+            assertEquals(3, events.size());
+            assertNull(events.getLast().ldu());
+            var call = pipeline.completed().getFirst().snapshot();
+            for(P25VoiceEvent event: events)
+            {
+                assertSame(call.callLegId(), event.leg());
+                assertSame(call.callLegSource(), event.source());
+                assertEquals(1201, event.talkgroup());
+                assertEquals(101, event.radio());
+            }
+        }
+    }
+
+    @Test
+    void liveLateEntryWaitsForExplicitClearSyncAndNeverReplaysCachedFrames()
+    {
+        try(Pipeline pipeline = new Pipeline(true))
+        {
+            List<P25VoiceEvent> events = new CopyOnWriteArrayList<>();
+            pipeline.audio.setVoiceListener(events::add, () -> true);
+            pipeline.receive(voice(1_000L, 101));
+            pipeline.receive(new LDU2Message(new CorrectedBinaryMessage(1568), 0x123, 1_180L));
+            pipeline.receive(voice(1_360L, 101));
+            pipeline.receive(clearLdu2(1_540L));
+            assertTrue(events.isEmpty());
+            var confirmed = voice(1_720L, 101);
+            pipeline.receive(confirmed);
+            assertSame(confirmed, events.getFirst().ldu());
+            pipeline.receive(voice(1_900L, 202));
+            pipeline.receive(terminator(2_000L));
+            assertEquals(2, events.size());
+            assertNull(events.getLast().ldu());
+            assertSame(events.getFirst().leg(), events.getLast().leg());
+        }
+    }
+
+    @Test
+    void liveVoiceExcludesEncryptedContradictoryUnattributedAndPatchedCalls()
+    {
+        try(Pipeline pipeline = new Pipeline())
+        {
+            List<P25VoiceEvent> events = new CopyOnWriteArrayList<>();
+            pipeline.audio.setVoiceListener(events::add, () -> true);
+            pipeline.receive(header(1_000L, true));
+            pipeline.receive(voice(1_180L, 101, true));
+            pipeline.receive(terminator(1_220L));
+            pipeline.receive(header(2_000L));
+            pipeline.receive(voice(2_180L, 101, true));
+            pipeline.receive(terminator(2_220L));
+            pipeline.receive(header(3_000L));
+            pipeline.receive(voice(3_180L, 0));
+            pipeline.receive(terminator(3_220L, 101, 1201));
+            APCO25PatchGroup patch = APCO25PatchGroup.create(1201);
+            patch.getValue().addPatchedTalkgroup(APCO25Talkgroup.create(2402));
+            pipeline.state.process(new PatchGroupPreLoadDataContent(new IdentifierCollection(List.of(patch)), 3_900L));
+            pipeline.receive(header(4_000L));
+            pipeline.receive(voice(4_180L, 101));
+            pipeline.receive(terminator(4_220L));
+            assertTrue(events.isEmpty());
+        }
+    }
+
+    @Test
+    void privateVoiceCannotReuseAnEarlierGroup()
+    {
+        try(Pipeline pipeline = new Pipeline())
+        {
+            List<P25VoiceEvent> events = new CopyOnWriteArrayList<>();
+            pipeline.audio.setVoiceListener(events::add, () -> false);
+            pipeline.receive(header(1_000L));
+            pipeline.receive(voice(1_180L, 101));
+            pipeline.receive(terminator(1_220L));
+
+            pipeline.audio.setVoiceListener(events::add, () -> true);
+            pipeline.receive(header(2_000L, false, 0, 0));
+            var bits = new CorrectedBinaryMessage(72);
+            bits.setInt(LinkControlOpcode.UNIT_TO_UNIT_VOICE_CHANNEL_USER.getCode(), IntField.length6(2));
+            bits.setInt(1201, IntField.length24(24));
+            bits.setInt(101, IntField.length24(48));
+            var unitCall = LinkControlWordFactory.create(bits, 2_180L, false);
+            unitCall.setValid(true);
+            pipeline.receive(ldu(2_180L, unitCall));
+            pipeline.receive(clearLdu2(2_360L));
+            pipeline.receive(ldu(2_540L, unitCall));
+            pipeline.receive(new TDUMessage(new CorrectedBinaryMessage(28), 0x123, 2_600L));
+            assertTrue(events.isEmpty());
+        }
+    }
+
     @Test
     void mbeFilenameUsesTheSameProducerReferenceAsTheCompletedAudioCall(
         @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception
