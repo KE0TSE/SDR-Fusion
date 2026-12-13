@@ -7,11 +7,21 @@ import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.alias.AliasListDefinition;
 import io.github.dsheirer.alias.AliasListFamily;
 import io.github.dsheirer.alias.id.talkgroup.Talkgroup;
+import io.github.dsheirer.bits.CorrectedBinaryMessage;
+import io.github.dsheirer.bits.IntField;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.identifier.IdentifierCollection;
 import io.github.dsheirer.identifier.IdentifierUpdateNotification;
 import io.github.dsheirer.identifier.configuration.FrequencyConfigurationIdentifier;
 import io.github.dsheirer.message.IMessage;
+import io.github.dsheirer.module.decode.p25.audio.P25P1CallSequenceRecorder;
+import io.github.dsheirer.module.decode.p25.identifier.patch.APCO25PatchGroup;
+import io.github.dsheirer.module.decode.p25.identifier.talkgroup.APCO25Talkgroup;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.LinkControlWord;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.LinkControlWordFactory;
+import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
+import io.github.dsheirer.module.decode.p25.phase1.message.tdu.TDUMessage;
+import io.github.dsheirer.module.decode.p25.reference.Vendor;
 import io.github.dsheirer.preference.UserPreferences;
 import io.github.dsheirer.preference.directory.DirectoryPreference;
 import io.github.dsheirer.protocol.Protocol;
@@ -511,6 +521,77 @@ class AsyncMbeRecorderTest
             assertTrue(MbeAliasRecordingPolicy.matches(aliases, sequence, null));
             sequence.setToIdentifier("124");
             assertFalse(MbeAliasRecordingPolicy.matches(aliases, sequence, null));
+        }
+    }
+
+    private static AliasList selectedTalkgroup(int talkgroup)
+    {
+        var aliases = new AliasList(new AliasListDefinition("Test", AliasListFamily.P25));
+        var alias = new Alias("Dispatch");
+        alias.setMatchIdentifier(new Talkgroup(Protocol.APCO25, talkgroup));
+        alias.setRecordMbe(true);
+        aliases.addAlias(alias);
+        return aliases;
+    }
+
+    @Test void patchSelectionRequiresTheSameSupergroupAndKnownMembership()
+    {
+        var patch = APCO25PatchGroup.create(9001);
+        patch.getValue().addPatchedTalkgroup(APCO25Talkgroup.create(1201));
+        var context = new IdentifierCollection(List.of(patch));
+        var sequence = new MBECallSequence(P25P1CallSequenceRecorder.PROTOCOL);
+        sequence.setCallType("GROUP");
+        var member = selectedTalkgroup(1201);
+        sequence.setToIdentifier("P:9001");
+        assertTrue(MbeAliasRecordingPolicy.matches(selectedTalkgroup(9001), sequence, context));
+        assertTrue(MbeAliasRecordingPolicy.matches(member, sequence, context));
+        assertFalse(MbeAliasRecordingPolicy.matches(selectedTalkgroup(1202), sequence, context));
+        assertFalse(MbeAliasRecordingPolicy.matches(member, sequence,
+            new IdentifierCollection(List.of(APCO25PatchGroup.create(9001)))));
+        sequence.setToIdentifier("P:900");
+        assertFalse(MbeAliasRecordingPolicy.matches(member, sequence, context));
+        sequence.setToIdentifier("9001");
+        assertTrue(MbeAliasRecordingPolicy.matches(member, sequence, context));
+    }
+
+    @Test void regroupRecordingUsesCapturedMembersAndKeepsTheOriginalDestination() throws Exception
+    {
+        var patch = APCO25PatchGroup.create(9001);
+        patch.getValue().addPatchedTalkgroup(APCO25Talkgroup.create(1201));
+        var bits = new CorrectedBinaryMessage(72);
+        bits.setInt(Vendor.MOTOROLA.getValue(), IntField.length8(8));
+        bits.setInt(9001, IntField.length16(32));
+        bits.setInt(101, IntField.length24(48));
+        var word = LinkControlWordFactory.create(bits, 1_000L, false);
+        word.setValid(true);
+        var voice = new LDU1Message(new CorrectedBinaryMessage(1568), 0x123, 1_000L)
+        {
+            @Override public LinkControlWord getLinkControlWord() { return word; }
+        };
+        var recorder = new P25P1CallSequenceRecorder(preferences(), 851000000, "Test", "Test");
+        var async = new AsyncMbeRecorder(recorder, selectedTalkgroup(1201), false);
+        async.start();
+        try
+        {
+            var updates = async.getIdentifierUpdateListener();
+            updates.receive(new IdentifierUpdateNotification(patch, IdentifierUpdateNotification.Operation.ADD, 0));
+            async.getMessageListener().receive(voice);
+            updates.receive(new IdentifierUpdateNotification(patch, IdentifierUpdateNotification.Operation.REMOVE, 0));
+            async.getMessageListener().receive(new TDUMessage(new CorrectedBinaryMessage(28), 0x123, 1_200L));
+        }
+        finally { async.stop(); }
+        async.completion().get(3, TimeUnit.SECONDS);
+        try(var files = Files.list(directory))
+        {
+            var paths = files.toList();
+            assertEquals(1, paths.size());
+            var saved = paths.getFirst();
+            assertTrue(saved.getFileName().toString().endsWith("_851000000_1_P9001_101.mbe"));
+            var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(saved.toFile());
+            assertEquals("P:9001", json.path("to").asText());
+            assertEquals("101", json.path("from").asText());
+            assertEquals(9, json.path("frames").size());
+            assertFalse(json.has("recordingIdentifiers"));
         }
     }
 

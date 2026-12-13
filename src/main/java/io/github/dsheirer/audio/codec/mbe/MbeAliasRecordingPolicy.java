@@ -62,8 +62,12 @@ final class MbeAliasRecordingPolicy
         if(identity == null || value == null) return null;
         if(value.equals(identity.toString())) return identity;
         if(identity instanceof IntegerIdentifier integer && value.equals(Integer.toString(integer.getValue()))) return identity;
-        if(identity instanceof PatchGroupIdentifier patch &&
-            value.equals(Integer.toString(patch.getValue().getPatchGroup().getValue()))) return identity;
+        if(identity instanceof PatchGroupIdentifier patch)
+        {
+            // Regroup voice messages carry only P:<id> while the decoder's patch may also list members.
+            String supergroup = Integer.toString(patch.getValue().getPatchGroup().getValue());
+            if(value.equals(supergroup) || value.equals("P:" + supergroup)) return identity;
+        }
         return null;
     }
 
