@@ -2,8 +2,8 @@
   "version": 1,
   "shards": 4,
   "workers": 2,
-  "caseCount": 1948,
-  "inventorySha256": "5ac8693a3e47d18d15198600fa91bada80214f94f77d9a0cd1c8d6c0f1efa9a8",
+  "caseCount": 1965,
+  "inventorySha256": "3b78d8a0ff6b4209b4372202c481da49bc13f5b6f0a4a879ece1db4e808e43af",
   "files": {
     "access-landing.spec.js": {
       "durationMs": 12822,
@@ -314,6 +314,11 @@
       "durationMs": 30256,
       "caseCount": 18,
       "source": "measured"
+    },
+    "detail-alias-edit.spec.js": {
+      "durationMs": 11490,
+      "caseCount": 6,
+      "source": "estimated"
     },
     "direct-listen-gallery.spec.js": {
       "durationMs": 2065,

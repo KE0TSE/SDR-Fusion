@@ -206,10 +206,12 @@ async function openRecordings(page, options = {}) {
       if (state.errorNext) { state.errorNext = false; await route.fulfill({ status: 503, json: { error: { message: 'Search temporarily unavailable.' } } }); return; }
       if (state.delayCalls) await new Promise(resolve => setTimeout(resolve, state.delayCalls));
       const matching = state.hasCalls && state.matchCalls;
-      const calls = matching ? state.calls || [state.call] : [];
+      const from_ms = Number(url.searchParams.get('from_ms')), to_ms = Number(url.searchParams.get('to_ms'));
+      const available = matching ? state.calls || [state.call] : [];
+      const calls = options.filterByTime ? available.filter(row => row.start_ms >= from_ms && row.start_ms <= to_ms) : available;
       const offset = state.paginate ? Number((url.searchParams.get('cursor') || 'fixture:0').split(':')[1]) : 0;
       const limit = state.paginate ? Number(url.searchParams.get('limit')) : calls.length;
-      await route.fulfill({ json: { data: { calls: options.emptyFirstBatch && offset === 0 ? [] :
+      await route.fulfill({ json: { data: { from_ms, to_ms, calls: options.emptyFirstBatch && offset === 0 ? [] :
         calls.slice(offset, offset + limit),
         next_cursor: options.nextCursor || (state.paginate && offset + limit < calls.length ? `fixture:${offset + limit}` : null),
         total: null } } });
@@ -1802,6 +1804,54 @@ for (const [theme, width] of [['light', 1280], ['dark', 320]]) {
     await expect(page.locator('.recordings-call-queued')).toHaveCount(0);
   });
 }
+
+test('custom dates survive preset searches and use both displayed bounds when resubmitted', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-01T12:00:00Z'));
+  const state = await openRecordings(page, { filterByTime: true });
+  const range = page.getByLabel('Time range', { exact: true });
+  const from = page.getByLabel('From', { exact: true });
+  const to = page.getByLabel('To', { exact: true });
+  const results = page.locator('.recordings-call');
+  await expect(page.locator('.recordings-results')).toContainText('No matching calls');
+  await range.selectOption('custom');
+  await from.fill('2026-09-28T10:00');
+  await to.fill('2026-09-28T10:08');
+  await searchNow(page, state);
+  await expect(results).toContainText('Fire Dispatch');
+
+  const customBounds = {
+    from_ms: String(Date.parse('2026-09-28T10:00Z')),
+    to_ms: String(Date.parse('2026-09-28T10:08:59.999Z'))
+  };
+  await range.selectOption('24h');
+  await searchNow(page, state);
+  await expect(results).toHaveCount(0);
+  await range.selectOption('custom');
+  await expect(from).toHaveValue('2026-09-28T10:00');
+  await expect(to).toHaveValue('2026-09-28T10:08');
+  await searchNow(page, state);
+  expect(state.requestedFilters.at(-1)).toMatchObject(customBounds);
+  await expect(results).toContainText('Fire Dispatch');
+
+  await range.selectOption('7d');
+  await searchNow(page, state);
+  await range.selectOption('custom');
+  await from.fill('2026-09-28T10:05');
+  await searchNow(page, state);
+  expect(state.requestedFilters.at(-1)).toMatchObject({
+    ...customBounds, from_ms: String(Date.parse('2026-09-28T10:05Z'))
+  });
+  await expect(results).toContainText('Fire Dispatch');
+
+  await to.clear();
+  await range.selectOption('24h');
+  await searchNow(page, state);
+  await range.selectOption('custom');
+  const count = state.requestedFilters.length;
+  await page.getByRole('button', { name: 'Search recordings', exact: true }).click();
+  await expect(page.locator('.recordings-search-error')).toContainText('Choose a date range');
+  expect(state.requestedFilters).toHaveLength(count);
+});
 
 test('Full text defaults to a pinned past day, Time remains optional, and drafts only apply after success', async ({ page }) => {
   const state = await openRecordings(page, { call: linkedCall });

@@ -588,7 +588,7 @@ export function createRecordingsFeature(deps) {
     entityRefHref, stopLiveAudio, href, anchor, iconButton, iconGlyph, uiToggleField, uiSelectFrame, metrics, browsingWorkflows, modalFooter, closeReadOnlyModal,
     getSourceNameDisplay = () => 'talker_alias', recordingDirectListenControl } = deps;
   const search = {
-    q: '', transcript: '', from_ms: '', to_ms: '', system_key: '', site: '', talkgroup_id: '', radio_id: '',
+    q: '', transcript: '', range: '24h', from_ms: '', to_ms: '', system_key: '', site: '', talkgroup_id: '', radio_id: '',
     channel_id: '', alias_list_id: '', radio_identity_key: '', talkgroup_identity_key: '', min_duration_ms: '', max_duration_ms: '', frequency_hz: '',
     talkgroup_min: '', talkgroup_max: '', radio_min: '', radio_max: '',
     call_type: '', voice_type: '', protocol: '', wacn: '', sysid: '', rfss: '', site_id: '',
@@ -661,8 +661,7 @@ export function createRecordingsFeature(deps) {
   function applyResultFilters(filters, prepare = null) {
     // Explicit call actions refine the displayed result set immediately. Restore
     // its applied query so an unfinished sidebar draft cannot change the action.
-    Object.keys(search).forEach(key => { search[key] = currentFilters[key] ?? appliedSearch?.[key] ?? ''; });
-    search.range = appliedRange;
+    Object.assign(search, appliedSearch);
     selectedSuggestions.clear();
     appliedSuggestions.forEach((suggestion, key) => selectedSuggestions.set(key, suggestion));
     Object.assign(search, filters);
@@ -817,10 +816,9 @@ export function createRecordingsFeature(deps) {
   function submitSearch({ preservePeriod = false } = {}) {
     acknowledgeSearchDraft();
     if (!validateSearch()) return false;
-    const period = preservePeriod ? { from_ms: search.from_ms, to_ms: search.to_ms } : recordingDiscoveryPeriod(search);
-    Object.assign(search, period);
-    // Expanding a relative time range belongs to the same acknowledged search.
-    acknowledgeSearchDraft();
+    // Keep custom dates in the form. Only the request and its pages need the resolved preset bounds.
+    const period = preservePeriod ? { from_ms: currentFilters.from_ms, to_ms: currentFilters.to_ms } :
+      recordingDiscoveryPeriod(search);
     const submission = { filters: effectiveFilters(period), search: { ...search }, suggestions: new Map(selectedSuggestions) };
     void loadPage(0, submission);
     return true;
@@ -2305,8 +2303,9 @@ export function createRecordingsFeature(deps) {
       if (submission) {
         const anchors = {};
         for (const key of ['from_ms', 'to_ms']) if (Number.isFinite(Number(result?.[key])) && result?.[key] != null) anchors[key] = String(result[key]);
-        if (JSON.stringify(search) === JSON.stringify(submission.search)) Object.assign(search, anchors);
-        currentFilters = { ...submission.filters, ...anchors }; appliedSearch = { ...submission.search, ...anchors }; appliedRange = submission.search.transcript && submission.search.text_range !== 'time' ? '24h' : submission.search.range || '24h';
+        currentFilters = { ...submission.filters, ...anchors };
+        appliedSearch = submission.search;
+        appliedRange = appliedSearch.transcript && appliedSearch.text_range !== 'time' ? '24h' : appliedSearch.range;
         appliedSuggestions = submission.suggestions;
         updateDraftFeedback();
       }
@@ -3006,7 +3005,6 @@ export function createRecordingsFeature(deps) {
     resultSection.append(titleBar, body);
     browser.append(resultSection);
     host.append(form);
-    if (Object.values(search).every((item) => !item)) search.from_ms = String(Date.now() - 86_400_000);
     currentFilters = effectiveFilters();
     appliedSuggestions = new Map(selectedSuggestions);
     appliedRange = search.transcript && search.text_range !== 'time' ? '24h' : search.range || '24h';
@@ -3604,7 +3602,6 @@ export function createRecordingsFeature(deps) {
       show(name === 'time-range' ? 'time-range' : name);
       return;
     }
-    Object.assign(search, recordingDiscoveryPeriod(search));
     await loadPage(0, { filters: effectiveFilters(), search: { ...search }, suggestions: new Map(selectedSuggestions) });
     if (!current()) return;
     const transcript = pageHost.querySelector('#recordings-input-transcript');
@@ -3614,7 +3611,6 @@ export function createRecordingsFeature(deps) {
       show(name === 'transcript-submit' ? 'search' : 'transcript-search');
       return;
     }
-    Object.assign(search, recordingDiscoveryPeriod(search));
     await loadPage(0, { filters: effectiveFilters(), search: { ...search }, suggestions: new Map(selectedSuggestions) });
     if (!current()) return;
     const call = currentResults.find(row => Number(row.id) === RECORDINGS_GUIDE_CALL_ID);
