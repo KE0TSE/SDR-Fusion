@@ -235,8 +235,10 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
             }
             // The address the gateway reached is usable even when listening on every interface.
             String host = exchange.getLocalAddress().getAddress().getHostAddress();
+            String sponsor = getBroadcastConfiguration().getName();
             var entries = mStatus.talkgroups().stream().map(group ->
-                Map.of("designator", group.talkgroup(), "ipv4", host, "port", group.port())).toList();
+                Map.of("designator", group.talkgroup(), "name", group.name(), "sponsor", sponsor,
+                    "ipv4", host, "port", group.port())).toList();
             byte[] json = JSON.writeValueAsBytes(Map.of("reflectors", entries));
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.getResponseHeaders().set("Cache-Control", "no-store");

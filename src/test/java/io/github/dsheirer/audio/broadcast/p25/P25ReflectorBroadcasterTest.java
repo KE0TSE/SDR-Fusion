@@ -79,24 +79,31 @@ class P25ReflectorBroadcasterTest
         config.setAliasListId(17);
         config.setEnabled(true);
         config.setName("Loopback");
-        try(var tcp = new ServerSocket(0, 1, local); var udp = new DatagramSocket(0, local))
+        try(var tcp = new ServerSocket(0, 1, local); var udp = new DatagramSocket(0, local);
+            var other = new DatagramSocket(0, local))
         {
             config.setPort(tcp.getLocalPort());
-            config.setFirstUdpPort(udp.getLocalPort());
-            config.setLastUdpPort(udp.getLocalPort());
+            config.setFirstUdpPort(Math.min(udp.getLocalPort(), other.getLocalPort()));
+            config.setLastUdpPort(Math.max(udp.getLocalPort(), other.getLocalPort()));
         }
         int port = config.getFirstUdpPort();
         var reflector = new P25ReflectorBroadcaster(config, () -> false);
-        reflector.update(Map.of(GROUP, new P25ReflectorConfiguration.Route(GROUP, port, "Transit")), true);
+        reflector.update(Map.of(GROUP, new P25ReflectorConfiguration.Route(GROUP, port, "Transit"),
+            GROUP + 1, new P25ReflectorConfiguration.Route(GROUP + 1, config.getLastUdpPort(), "Dispatch")), true);
         try(var http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
             var first = new DatagramSocket(0, local); var second = new DatagramSocket(0, local))
         {
             reflector.start();
             await(() -> reflector.getBroadcastState() == BroadcastState.CONNECTED);
             JsonNode rows = directory(http, config.getPort());
-            assertEquals(1, rows.size());
+            assertEquals(2, rows.size());
             var row = rows.get(0);
             assertEquals(GROUP, row.get("designator").intValue());
+            assertEquals("Transit", row.get("name").textValue());
+            assertEquals("Loopback", row.get("sponsor").textValue());
+            assertEquals(GROUP + 1, rows.get(1).get("designator").intValue());
+            assertEquals("Dispatch", rows.get(1).get("name").textValue());
+            assertEquals("Loopback", rows.get(1).get("sponsor").textValue());
             assertEquals("Transit", reflector.status().talkgroups().getFirst().name());
             assertEquals(local.getHostAddress(), row.get("ipv4").textValue());
             assertEquals(port, row.get("port").intValue());
