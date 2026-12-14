@@ -227,8 +227,11 @@ export function createStreamingWorkspace(deps) {
     const advancedFields = node('div', 'streaming-fields');
     advanced.append(node('summary', '', 'Advanced settings'), advancedFields);
     const warning = feedback('', 'warning');
-    const reflectorHelp = node('p', 'muted',
-      'Only confirmed clear P25 Phase 1 group calls go live. The completed-call quality filter and “Stream as talkgroup” do not apply.');
+    const reflectorHelp = node('p', 'muted');
+    reflectorHelp.append(node('strong', '', 'For amateur radio use only.'),
+      ' Audio flows one way from SDRTrunk to your P25 hotspot, which may retransmit it over the air. ' +
+      'Select only amateur radio talkgroups you’re authorized to retransmit under your license. ' +
+      'Do not retransmit police or other public safety traffic.');
     const portCorrection = node('div', 'ui-editor-sections');
     const reflectorPorts = node('div', 'ui-editor-sections');
     const isReflector = () => definition.provider === 'P25_REFLECTOR';

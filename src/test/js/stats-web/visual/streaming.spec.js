@@ -812,7 +812,8 @@ for (const [theme, viewport] of [['light', {width:1440,height:1000}], ['dark', {
     await install(page, theme, false, true, 60, 'P25_REFLECTOR');
     await page.getByRole('button', {name:'County Dispatch', exact:true}).click();
     const modal = page.getByRole('dialog');
-    await expect(modal.getByText(/confirmed clear P25 Phase 1/)).toBeVisible();
+    await expect(modal.getByText('For amateur radio use only.', {exact:true})).toBeVisible();
+    await expect(modal.getByText(/Do not retransmit police or other public safety traffic/)).toBeVisible();
     await expect(modal.getByText(/private network with a firewall/)).toBeVisible();
     await expect(modal.locator('input[name="host"]')).toHaveCount(0);
     await expect(modal.getByLabel('API key')).toHaveCount(0);
