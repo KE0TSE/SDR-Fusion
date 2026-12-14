@@ -177,7 +177,8 @@ final class StatsApiV1Controller
         create(server, StatsApiV1.ALIASES, WebCapability.ADMIN_ALIASES,
             exchange -> handleJson(exchange, StatsApiV1.ALIASES, this::aliases));
         create(server, StatsApiV1.RADIO_SYSTEMS, WebCapability.RADIO_VIEW,
-            exchange -> handleJson(exchange, StatsApiV1.RADIO_SYSTEMS, this::radioSystems));
+            exchange -> handleJson(exchange, StatsApiV1.RADIO_SYSTEMS,
+                (request, segments) -> radioSystems(exchange, request, segments)));
         create(server, StatsApiV1.IDENTITIES, WebCapability.RADIO_VIEW,
             exchange -> handleJson(exchange, StatsApiV1.IDENTITIES, this::identities));
         create(server, StatsApiV1.CHANNELS, WebCapability.RADIO_VIEW,
@@ -372,7 +373,7 @@ final class StatsApiV1Controller
         throw notFound();
     }
 
-    private Object radioSystems(StatsRequest request, List<String> segments)
+    private Object radioSystems(HttpExchange exchange, StatsRequest request, List<String> segments)
     {
         if(segments.isEmpty())
         {
@@ -397,7 +398,7 @@ final class StatsApiV1Controller
         }
         else if("group-identities".equals(resource))
         {
-            return groupIdentities(request, radioSystemKey, segments);
+            return groupIdentities(exchange, request, radioSystemKey, segments);
         }
         else if("radios".equals(resource))
         {
@@ -409,7 +410,8 @@ final class StatsApiV1Controller
             else if(segments.size() == 3)
             {
                 request.requireOnly();
-                return unwrap(mDatabase.radio(radioSystemKey, segments.get(2)), "radio");
+                return unwrap(mDatabase.radio(radioSystemKey, segments.get(2),
+                    mRequestSecurity.authenticatedAndAllowed(exchange, WebCapability.ADMIN_ALIASES)), "radio");
             }
         }
         else if("talker-aliases".equals(resource) && segments.size() == 2)
@@ -483,7 +485,8 @@ final class StatsApiV1Controller
         mDatabase.requireKnownP25RadioSystem(radioSystemKey);
     }
 
-    private Object groupIdentities(StatsRequest request, String radioSystemKey, List<String> segments)
+    private Object groupIdentities(HttpExchange exchange, StatsRequest request, String radioSystemKey,
+                                   List<String> segments)
     {
         if(segments.size() == 2)
         {
@@ -500,7 +503,8 @@ final class StatsApiV1Controller
         if(segments.size() == 3)
         {
             request.requireOnly();
-            return unwrap(mDatabase.radioSystemGroupIdentity(radioSystemKey, identityKey), "group_identity");
+            return unwrap(mDatabase.radioSystemGroupIdentity(radioSystemKey, identityKey,
+                mRequestSecurity.authenticatedAndAllowed(exchange, WebCapability.ADMIN_ALIASES)), "group_identity");
         }
         else if("activity".equals(segments.get(3)))
         {

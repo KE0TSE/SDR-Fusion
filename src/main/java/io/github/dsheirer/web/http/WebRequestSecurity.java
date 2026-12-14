@@ -149,6 +149,12 @@ public final class WebRequestSecurity implements AutoCloseable
         return value instanceof RequestAuthorization authorization ? authorization.currentAccount() : Optional.empty();
     }
 
+    /** Checks an optional signed-in action on an otherwise readable page. */
+    public boolean authenticatedAndAllowed(HttpExchange exchange, WebCapability capability)
+    {
+        return authenticatedAccount(exchange).filter(account -> mAccessService.isAllowed(account, capability)).isPresent();
+    }
+
     public static void prepareSecurityHeaders(HttpExchange exchange)
     {
         Headers headers = exchange.getResponseHeaders();

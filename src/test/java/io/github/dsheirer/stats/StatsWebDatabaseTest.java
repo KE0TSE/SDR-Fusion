@@ -311,6 +311,17 @@ class StatsWebDatabaseTest
         assertEquals(456, number(emptyCanonical.get("alias_color")));
         assertTrue(rows(mDatabase.channelRadios(P25_CHANNEL_A, request("/?q=local%20fallback"))).isEmpty());
         assertTrue(emptyCanonical.keySet().stream().noneMatch(key -> key.startsWith("matched_alias_")));
+        try(Connection connection = openFixture(); Statement statement = connection.createStatement())
+        {
+            statement.executeUpdate("""
+                INSERT INTO p25_site_call_identity_bucket(radio_system_id,channel_id,learned_site_id,bucket_start_ms,
+                    identity_role_code,identity_kind_code,identity_summary_id,observed_local_id,last_observed_at_ms,
+                    observed_call_count) VALUES(71,71,9901,3600000,2,2,7102,501,3600001,1)
+                """);
+        }
+        assertEquals(Map.of("alias_list_id", 71L, "alias_id", 9902L),
+            map(mDatabase.radio(RADIO_SYSTEM_KEY, full, true), "radio").get("alias_edit"),
+            "Multiple working addresses still identify the same permanent subscriber alias");
     }
 
     @Test
@@ -3493,6 +3504,43 @@ class StatsWebDatabaseTest
         assertEquals(3,number(groups.get("total_count")));
         assertEquals(101,number(rows(groups).getFirst().get("native_id")));
         assertEquals(true,groups.get("has_more"));
+    }
+
+    @Test
+    void detailAliasActionsRequireOneOwnerAndNeverEditRanges() throws Exception
+    {
+        String group = p25IdentityKey(1, 101);
+        String radio = p25IdentityKey(2, 202);
+        try(Connection connection = openFixture(); Statement statement = connection.createStatement())
+        {
+            statement.executeUpdate("UPDATE alias SET name='Dispatch' WHERE id=7201");
+            Map<String,Object> shared = map(mDatabase.radioSystemGroupIdentity(RADIO_SYSTEM_KEY, group, true),
+                "group_identity");
+            assertEquals("Dispatch", shared.get("alias_name"));
+            assertFalse(shared.containsKey("alias_edit"), "Matching labels in two lists have no unique owner");
+            statement.executeUpdate("UPDATE configuration_channel SET alias_list_id=71 WHERE sort_order=72");
+            statement.executeUpdate("""
+                INSERT INTO alias (id, alias_list_id, name, matcher_type, protocol, min_value, max_value)
+                VALUES (7111, 71, 'Engine Fleet', 'RADIO_ID_RANGE', 'APCO25', 200, 205),
+                       (7112, 71, 'Fire', 'TALKGROUP_RANGE', 'APCO25', 100, 110)
+                """);
+        }
+        assertFalse(map(mDatabase.radioSystemGroupIdentity(RADIO_SYSTEM_KEY, group), "group_identity")
+            .containsKey("alias_edit"));
+        assertEquals(Map.of("alias_list_id", 71L, "alias_id", 7101L),
+            map(mDatabase.radioSystemGroupIdentity(RADIO_SYSTEM_KEY, group, true), "group_identity").get("alias_edit"));
+        assertEquals(Map.of("alias_list_id", 71L, "local_id", 102),
+            map(mDatabase.radioSystemGroupIdentity(RADIO_SYSTEM_KEY, p25IdentityKey(1, 102), true),
+                "group_identity").get("alias_edit"));
+        Map<String,Object> ranged = map(mDatabase.radio(RADIO_SYSTEM_KEY, radio, true), "radio");
+        assertEquals("Engine Fleet", ranged.get("alias_name"));
+        assertEquals(Map.of("alias_list_id", 71L, "local_id", 202), ranged.get("alias_edit"));
+        assertEquals(Map.of("alias_list_id", 71L, "local_id", 501),
+            map(mDatabase.radio(RADIO_SYSTEM_KEY, p25LocalRadioKey(501), true), "radio").get("alias_edit"));
+        assertFalse(map(mDatabase.radioSystemGroupIdentity(RADIO_SYSTEM_KEY, p25IdentityKey(3, 101), true),
+            "group_identity").containsKey("alias_edit"));
+        assertFalse(map(mDatabase.radioSystemGroupIdentity(RADIO_SYSTEM_KEY, "v1-g-bee00-501-101", true),
+            "group_identity").containsKey("alias_edit"));
     }
 
     @Test

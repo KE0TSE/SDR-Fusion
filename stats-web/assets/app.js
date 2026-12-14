@@ -6024,6 +6024,10 @@ async function openAliasEditorModal(mode = 'create', id = null, prefill = null, 
     if (!modal.isActive()) return;
     const source = editing || cloning ? { ...(recordResponse?.alias || {}) } : { ...(prefill || {}) };
     const sourceListId = Number(source.alias_list_id);
+    if (caller?.exactOnly && editing && (sourceListId !== selectedListId ||
+        !['talkgroup', 'radio', 'p25_subscriber_identity'].includes(source.matcher?.type))) {
+      throw new Error('The alias has changed. Reload this page to check the current match.');
+    }
     const effectiveListId = Number.isInteger(sourceListId) && sourceListId > 0 ? sourceListId : selectedListId;
     if (!Number.isInteger(effectiveListId) || effectiveListId <= 0) {
       throw new Error('This alias does not have a valid Alias List. Reload the list and try again.');
@@ -12689,22 +12693,31 @@ function scannerCallRenderKey(call, state, site, mode = scannerDetailMode) {
   ]);
 }
 
-function scannerAliasEditButton(side, context, onSaved) {
-  if (!accessSession.authenticated || !aliasAdminAllowed() || !context?.available) return null;
+function identityAliasButton(subject, context, caller) {
+  if (!accessSession.authenticated || !aliasAdminAllowed()) return null;
   const editing = Number(context.alias_id) > 0;
-  const subject = side === 'source' || ['radio', 'p25_subscriber_identity'].includes(context.matcher?.type) ?
-    'radio' : 'talkgroup';
   const button = iconButton(editing ? 'icon-edit' : 'icon-plus',
     `${editing ? 'Edit' : 'Add'} ${subject} alias`,
-    'ui-button ui-button-secondary ui-icon-button ui-icon-button-compact scanner-alias-edit');
-  button.dataset.aliasSide = side;
+    'ui-button ui-button-secondary ui-icon-button ui-icon-button-compact');
   button.addEventListener('click', () => {
     if (!accessSession.authenticated || !aliasAdminAllowed()) return;
     void openAliasEditorModal(editing ? 'edit' : 'create', editing ? Number(context.alias_id) : null,
-      { alias_list_id: context.alias_list_id, ...(!editing ? { matcher: context.matcher } : {}) }, null, {
-        returnFocusSelector: `.scanner-alias-edit[data-alias-side="${side}"]`, onSaved
-      });
+      { alias_list_id: context.alias_list_id, ...(!editing ? { matcher: context.matcher } : {}) }, null, caller);
   });
+  return button;
+}
+
+function scannerAliasEditButton(side, context, onSaved) {
+  if (!context?.available) return null;
+  const subject = side === 'source' || ['radio', 'p25_subscriber_identity'].includes(context.matcher?.type) ?
+    'radio' : 'talkgroup';
+  const button = identityAliasButton(subject, context, {
+    returnFocusSelector: `.scanner-alias-edit[data-alias-side="${side}"]`, onSaved
+  });
+  if (button) {
+    button.classList.add('scanner-alias-edit');
+    button.dataset.aliasSide = side;
+  }
   return button;
 }
 
@@ -23014,6 +23027,32 @@ async function renderRadioSystem() {
   }
 }
 
+function detailAliasButton(row, subject, renderContext) {
+  const context = row.alias_edit;
+  let matcher;
+  if (!context.alias_id) {
+    const subscriber = subject === 'radio' && p25CanonicalSubscriber(row);
+    if (subscriber) {
+      matcher = { type: 'p25_subscriber_identity', home_wacn: subscriber.wacn,
+        home_system_id: subscriber.system_id, subscriber_id: subscriber.subscriber_id };
+    } else if (context.local_id != null) {
+      matcher = { type: subject, protocol: observedGroupIdentityProtocol(row), value: context.local_id };
+      if (isP25(row)) matcher.variant = observedGroupIdentityVariant(row);
+    } else return null;
+  }
+  const selector = '[data-detail-alias]';
+  const button = identityAliasButton(subject, { ...context, matcher }, {
+    exactOnly: true, returnFocusSelector: selector,
+    onSaved: async () => {
+      if (!renderIsCurrent(renderContext)) return;
+      await render();
+      content.querySelector(selector)?.focus({ preventScroll: true });
+    }
+  });
+  if (button) button.dataset.detailAlias = subject;
+  return button;
+}
+
 async function renderGroupIdentity() {
   const renderContext = captureRenderContext();
   const radioSystem = requiredRadioSystem();
@@ -23031,7 +23070,13 @@ async function renderGroupIdentity() {
   const direct = directListenAction(groupIdentity, groupIdentity.entity_ref || {
     kind, radio_system_key: radioSystem.radio_system_key, identity_key: identityKey
   }, { label: aliasLabel(groupIdentity) || `${kindLabel} ${formattedId}` });
-  if (direct) header.append(direct);
+  const edit = kind === 'talkgroup' && groupIdentity.alias_edit &&
+    detailAliasButton(groupIdentity, 'talkgroup', renderContext);
+  if (edit && direct) {
+    const actions = node('div', 'ui-table-actions');
+    actions.append(edit, direct);
+    header.append(actions);
+  } else if (edit || direct) header.append(edit || direct);
   if (!beginPage(renderContext, header,
     entityTabs('group-identity', groupIdentity, identityKey, tab, false))) return;
 
@@ -23235,8 +23280,10 @@ async function renderRadio() {
   const formattedId = radioIdentifierText(radio, radio.native_id);
   const title = aliasPageTitle('Radio', aliasLabel(radio),
     normalizedSiteText(radio.last_talker_alias) || formattedId, radio.alias_color);
-  if (!beginPage(renderContext,
-    pageHeader(title, fragment(radioSystemContextLink(radio), ` · Radio ${formattedId}`)),
+  const header = pageHeader(title, fragment(radioSystemContextLink(radio), ` · Radio ${formattedId}`));
+  const edit = radio.alias_edit && detailAliasButton(radio, 'radio', renderContext);
+  if (edit) header.append(edit);
+  if (!beginPage(renderContext, header,
     entityTabs('radio', radio, identityKey, tab, true))) return;
 
   if (tab === 'groups') {

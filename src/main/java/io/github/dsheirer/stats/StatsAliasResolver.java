@@ -172,7 +172,7 @@ class StatsAliasResolver
         throws SQLException
     {
         enrichCanonicalSystemIdentities(connection, rows, RuleType.TALKGROUP, summaryIdColumn, identifierColumn,
-            prefix);
+            prefix, null);
     }
 
     /** See {@link #enrichCanonicalSystemTalkgroups(Connection, List, String, String, String)}. */
@@ -181,7 +181,7 @@ class StatsAliasResolver
         throws SQLException
     {
         enrichCanonicalSystemIdentities(connection, rows, RuleType.RADIO, summaryIdColumn, identifierColumn,
-            prefix);
+            prefix, null);
     }
 
     /**
@@ -899,9 +899,18 @@ class StatsAliasResolver
         }
     }
 
+    void enrichIdentityDetail(Connection connection, Map<String,Object> row, RadioSystemIdentityKey.Identity identity,
+                              boolean aliasEditing) throws SQLException
+    {
+        RuleType type = identity.kindCode() == RadioSystemIdentityKey.KIND_RADIO ? RuleType.RADIO : RuleType.TALKGROUP;
+        enrichCanonicalSystemIdentities(connection, List.of(row), type, "identity_summary_id", "native_id", "alias_",
+            aliasEditing && identity.kindCode() != RadioSystemIdentityKey.KIND_PATCH_GROUP ? identity : null);
+    }
+
     private void enrichCanonicalSystemIdentities(Connection connection, List<Map<String,Object>> rows,
                                                  RuleType type, String summaryIdColumn, String identifierColumn,
-                                                 String prefix) throws SQLException
+                                                 String prefix, RadioSystemIdentityKey.Identity editable)
+        throws SQLException
     {
         if(rows.isEmpty())
         {
@@ -986,18 +995,20 @@ class StatsAliasResolver
             }
 
             Rule best = null;
+            boolean permanentMatch = false;
+            Long summaryId = positiveLong(row.get(summaryIdColumn));
+            List<LocalEvidence> evidence = summaryId != null ?
+                p25Evidence.getOrDefault(summaryId, List.of()) : List.of();
             if(protocol == 1)
             {
                 Long subscriberIdentityId = type == RuleType.RADIO ?
                     positiveLong(row.get("p25_subscriber_identity_id")) : null;
-                Long summaryId = positiveLong(row.get(summaryIdColumn));
-                List<LocalEvidence> evidence = summaryId != null ?
-                    p25Evidence.getOrDefault(summaryId, List.of()) : List.of();
                 if(subscriberIdentityId != null)
                 {
                     best = evidence.isEmpty() ? p25Subscribers.best(subscriberIdentityId,
                         aliasListsBySystem.getOrDefault(systemKey, Set.of())) :
                         p25Subscribers.best(subscriberIdentityId, evidence, false);
+                    permanentMatch = best != null;
                 }
                 if(best == null && (type != RuleType.TALKGROUP || !evidence.isEmpty() ||
                     homeSystemTalkgroup(row, summaryIdColumn)) && (subscriberIdentityId == null || !evidence.isEmpty() ||
@@ -1017,6 +1028,57 @@ class StatsAliasResolver
             }
 
             applyPresentation(row, best, prefix);
+            if(editable != null)
+            {
+                attachAliasEdit(row, editable, best, permanentMatch,
+                    aliasListsBySystem.getOrDefault(systemKey, Set.of()), evidence);
+            }
+        }
+    }
+
+    /** Matching labels across lists are sufficient for display, but cannot identify a record to change. */
+    private static void attachAliasEdit(Map<String,Object> row, RadioSystemIdentityKey.Identity identity,
+                                        Rule best, boolean permanentMatch, Set<Long> lists,
+                                        List<LocalEvidence> evidence)
+    {
+        boolean subscriber = positiveLong(row.get("p25_subscriber_identity_id")) != null;
+        long listId;
+        int localId;
+        if(evidence.isEmpty())
+        {
+            if(lists.size() != 1) return;
+            // A foreign home number is not a local address on the receiving system.
+            if(identity.hasHome() && !subscriber &&
+                (!Objects.equals(integer(row.get("wacn")), identity.homeWacn()) ||
+                 !Objects.equals(integer(row.get("system_id")), identity.homeSystemId()))) return;
+            listId = lists.iterator().next();
+            localId = identity.identityId();
+        }
+        else
+        {
+            // A permanent subscriber can use several working addresses in the same list.
+            listId = evidence.getFirst().aliasListId();
+            if(evidence.size() > 1)
+            {
+                if(!subscriber || evidence.stream().anyMatch(item -> item.aliasListId() != listId)) return;
+                if(best != null && !best.ranged() && !permanentMatch) return;
+            }
+            localId = evidence.getFirst().observedLocalId();
+        }
+
+        if(best != null && !best.ranged())
+        {
+            row.put("alias_edit", Map.of("alias_list_id", listId, "alias_id", best.aliasId()));
+        }
+        else if(subscriber)
+        {
+            row.put("alias_edit", Map.of("alias_list_id", listId));
+        }
+        else if(localId > 0 && (protocolCode(row) != 1 || localId <=
+            (identity.kindCode() == RadioSystemIdentityKey.KIND_RADIO ?
+                RadioSystemIdentityKey.MAX_P25_RADIO_ID : RadioSystemIdentityKey.MAX_P25_GROUP_ID)))
+        {
+            row.put("alias_edit", Map.of("alias_list_id", listId, "local_id", localId));
         }
     }
 

@@ -3639,6 +3639,11 @@ class StatsWebDatabase
 
     Map<String,Object> radioSystemGroupIdentity(String radioSystemKey, String identityKey)
     {
+        return radioSystemGroupIdentity(radioSystemKey, identityKey, false);
+    }
+
+    Map<String,Object> radioSystemGroupIdentity(String radioSystemKey, String identityKey, boolean aliasEditing)
+    {
         RadioSystemIdentityKey.Identity identity = parsePathIdentityKey(identityKey, Set.of(
             IDENTITY_KIND_TALKGROUP, IDENTITY_KIND_PATCH_GROUP), "identity_key");
         int identityKind = identity.kindCode();
@@ -3680,14 +3685,13 @@ class StatsWebDatabase
                 """.formatted(RADIO_SYSTEM_IDENTITY_PROJECTION_SQL,
                 TRUNKED_IDENTITY_DIRECTORY_PROJECTION_SQL), radioSystemKey, identityKind,
                 identity.homeWacn(), identity.homeSystemId(), groupIdentity);
-            enrichRadioSystemGroupIdentities(connection, rows, "native_id", "alias_");
             enrichSummaryEncryption(rows);
             if(rows.isEmpty())
             {
                 rows = List.of(unobservedGroupIdentity(radioSystem, identityKey, identity));
-                enrichRadioSystemGroupIdentities(connection, rows, "native_id", "alias_");
             }
             Map<String,Object> row = rows.getFirst();
+            mAliasResolver.enrichIdentityDetail(connection, row, identity, aliasEditing);
             row.put("system_name", radioSystem.get("system_name"));
 
             attachCallTotalsCoverage(connection, row);
@@ -3849,6 +3853,11 @@ class StatsWebDatabase
 
     Map<String,Object> radio(String radioSystemKey, String identityKey)
     {
+        return radio(radioSystemKey, identityKey, false);
+    }
+
+    Map<String,Object> radio(String radioSystemKey, String identityKey, boolean aliasEditing)
+    {
         RadioSystemIdentityKey.Identity identity = parsePathIdentityKey(identityKey,
             Set.of(IDENTITY_KIND_RADIO), "identity_key");
         return readSnapshot(connection -> {
@@ -3888,7 +3897,6 @@ class StatsWebDatabase
                 TRUNKED_IDENTITY_DIRECTORY_PROJECTION_SQL,
                 IDENTITY_KEY_SQL.formatted("affiliated_group"), radioPresenceSelect(),
                 radioPresenceJoins("summary.id")), radioSystemKey, summaryId);
-            enrichRadioSystemRadios(connection, rows, "native_id", "alias_");
             enrichRadioSystemGroupIdentities(connection, rows, "affiliated_talkgroup_identity_summary_id",
                 "affiliated_talkgroup_id", "affiliated_talkgroup_alias_");
             enrichSummaryEncryption(rows);
@@ -3896,9 +3904,9 @@ class StatsWebDatabase
             if(rows.isEmpty())
             {
                 rows = List.of(unobservedRadio(radioSystem, identityKey, identity));
-                enrichRadioSystemRadios(connection, rows, "native_id", "alias_");
             }
             Map<String,Object> row = rows.getFirst();
+            mAliasResolver.enrichIdentityDetail(connection, row, identity, aliasEditing);
             row.put("system_name", radioSystem.get("system_name"));
 
             attachCallTotalsCoverage(connection, row);

@@ -38,6 +38,7 @@ import io.github.dsheirer.stats.activity.ReceiverActivityStatus;
 import io.github.dsheirer.web.auth.AccessTier;
 import io.github.dsheirer.web.auth.WebAccessService;
 import io.github.dsheirer.web.auth.WebCapability;
+import io.github.dsheirer.web.http.WebSessionHttpController;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -792,6 +793,7 @@ class StatsApiV1HttpContractTest
             "/p25%3Abee00%3A49f/group-identities/" + identityKey);
         assertEquals(200, canonical.statusCode(), canonical.body());
         JsonNode identity = OBJECT_MAPPER.readTree(canonical.body()).at("/data");
+        assertFalse(identity.has("alias_edit"), "Public detail must not expose editor context");
         assertEquals(radioSystemKey, identity.at("/radio_system_key").textValue(), canonical.body());
         assertEquals(56_735, identity.at("/native_id").intValue(), canonical.body());
         assertEquals("talkgroup", identity.at("/group_identity_kind").textValue(), canonical.body());
@@ -805,6 +807,31 @@ class StatsApiV1HttpContractTest
         HttpResponse<String> removedAliasListQualifiedKey = get(StatsApiV1.RADIO_SYSTEMS +
             "/p25%3Abee00%3A49f%3Aalias-list%3A1/group-identities/" + identityKey);
         assertStructuredError(removedAliasListQualifiedKey, 404, "not_found", null);
+    }
+
+    @Test
+    void signedInAliasAdministratorReceivesEditAndAddTargets() throws Exception
+    {
+        String password = java.util.UUID.randomUUID().toString();
+        mService.provisionOrResetPrimaryAdmin(password.toCharArray());
+        HttpResponse<String> login = send(HttpRequest.newBuilder(mOrigin.resolve(WebSessionHttpController.LOGIN_PATH))
+            .header("Origin", mOrigin.toString()).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(OBJECT_MAPPER.writeValueAsString(
+                Map.of("username", "admin", "password", password)))).build());
+        assertEquals(200, login.statusCode());
+        String cookie = login.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+        String system = StatsApiV1.RADIO_SYSTEMS + "/p25%3Abee00%3A49f/";
+        for(String path: List.of("group-identities/v1-g-bee00-49f-56735", "radios/v1-r-bee00-49f-2"))
+        {
+            HttpResponse<String> response = send(HttpRequest.newBuilder(mOrigin.resolve(system + path))
+                .header("Cookie", cookie).GET().build());
+            assertEquals(200, response.statusCode(), response.body());
+            JsonNode edit = OBJECT_MAPPER.readTree(response.body()).at("/data/alias_edit");
+            assertEquals(1, edit.path("alias_list_id").asInt(), response.body());
+            if(path.startsWith("group-identities")) assertEquals(1, edit.path("alias_id").asInt());
+            else assertEquals(2, edit.path("local_id").asInt());
+            assertFalse(OBJECT_MAPPER.readTree(get(system + path).body()).path("data").has("alias_edit"));
+        }
     }
 
     @Test
