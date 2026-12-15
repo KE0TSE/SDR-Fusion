@@ -34,7 +34,9 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
 {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String DIRECTORY = "/P25Hosts.json";
+    private static final int WORDS_PER_LDU = 9;
     private static final long FRAME_NS = 20_000_000L;
+    private static final long LDU_NS = WORDS_PER_LDU * FRAME_NS;
     private static final long TIMEOUT_MS = 500;
     private static final long TIMEOUT_NS = TIMEOUT_MS * 1_000_000L;
     private final BoundedMpscReferenceQueue<P25VoiceEvent> mVoice = new BoundedMpscReferenceQueue<>(128);
@@ -261,7 +263,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
         final DatagramChannel socket;
         final ByteBuffer input = ByteBuffer.allocate(12);
         final Map<SocketAddress,Peer> clients = new HashMap<>();
-        final ArrayDeque<byte[]> words = new ArrayDeque<>();
+        final ArrayDeque<byte[][]> blocks = new ArrayDeque<>();
         CallLegId leg;
         int radio, index;
         long due, lastVoice;
@@ -305,7 +307,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
                 return;
             }
             // Allow the decoder's three-LDU batch, but never build a replay backlog.
-            if(System.currentTimeMillis() - event.ldu().getTimestamp() > TIMEOUT_MS || words.size() > 18)
+            if(System.currentTimeMillis() - event.ldu().getTimestamp() > TIMEOUT_MS || blocks.size() >= 3)
             {
                 incrementAgedOffAudioCount();
                 finish();
@@ -321,7 +323,10 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
             lastVoice = now;
             try
             {
-                for(byte[] frame: event.ldu().copyIMBEFrames()) words.add(ImbeAdapter.decode18ToPacked11(frame));
+                var frames = event.ldu().copyIMBEFrames();
+                byte[][] block = new byte[WORDS_PER_LDU][];
+                for(int i = 0; i < block.length; i++) block[i] = ImbeAdapter.decode18ToPacked11(frames.get(i));
+                blocks.add(block);
             }
             catch(VoiceFrameDecryptionException e)
             {
@@ -333,18 +338,23 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
         long tick(long now)
         {
             if(leg == null) return Long.MAX_VALUE;
-            if(clients.isEmpty() || words.isEmpty() && (ending || now - lastVoice > TIMEOUT_NS))
+            if(clients.isEmpty() || blocks.isEmpty() && (ending || now - lastVoice > TIMEOUT_NS))
             {
                 finish();
                 return Long.MAX_VALUE;
             }
-            if(words.isEmpty()) return Long.MAX_VALUE;
+            if(blocks.isEmpty()) return Long.MAX_VALUE;
             if(now >= due)
             {
-                send(P25ReflectorPacket.voice(radio, talkgroup, index, words.remove()));
-                index = (index + 1) % 18;
-                // Keep the 20 ms cadence without bursting after a delayed wakeup.
-                due = Math.max(due + FRAME_NS, now + FRAME_NS * 3 / 4);
+                // A decoded LDU is already complete. Keep one datagram per word
+                // and leave individual word playout to the receiving gateway.
+                for(byte[] word: blocks.remove())
+                {
+                    send(P25ReflectorPacket.voice(radio, talkgroup, index, word));
+                    index = (index + 1) % (2 * WORDS_PER_LDU);
+                }
+                // Recover at most one frame per block after a delayed wakeup.
+                due = Math.max(due + LDU_NS, now + LDU_NS - FRAME_NS);
             }
             return due - now;
         }
@@ -368,7 +378,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
             leg = null;
             index = 0;
             ending = false;
-            words.clear();
+            blocks.clear();
         }
 
         void close() throws IOException

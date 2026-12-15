@@ -134,7 +134,7 @@ class P25ReflectorBroadcasterTest
             byte[] word1 = hex.parseHex("7FAC5FE5EBA4CFFE963858");
             byte[] word2 = hex.parseHex("040CFD7BFB7DF37B399E4C");
             now = System.currentTimeMillis();
-            long start = System.nanoTime();
+            long[] received = new long[18];
             reflector.offer(new P25VoiceEvent(leg, source, GROUP, RADIO, new LDU1Message(one, 0x123, now)));
             reflector.offer(new P25VoiceEvent(new CallLegId(2, 1, 0), source, GROUP, RADIO + 1,
                 new LDU1Message(two, 0x123, now)));
@@ -144,9 +144,18 @@ class P25ReflectorBroadcasterTest
             {
                 byte[] expected = P25ReflectorPacket.voice(RADIO, GROUP, i, i < 9 ? word1 : word2);
                 assertArrayEquals(expected, receive(first));
+                received[i] = System.nanoTime();
                 assertArrayEquals(expected, receive(second));
             }
-            assertTrue(System.nanoTime() - start >= Duration.ofMillis(250).toNanos(), "Voice was sent in a burst");
+            // Each LDU travels as nine separate datagrams together. The worker
+            // must still keep two already queued LDUs a block interval apart.
+            for(int i: new int[]{0, 9})
+            {
+                assertTrue(received[i + 8] - received[i] < Duration.ofMillis(100).toNanos(),
+                    "Worker still spaces the words inside an LDU");
+            }
+            assertTrue(received[9] - received[0] >= Duration.ofMillis(140).toNanos(),
+                "Queued LDUs were released together");
             assertArrayEquals(P25ReflectorPacket.end(), receive(first));
             assertArrayEquals(P25ReflectorPacket.end(), receive(second));
             reflector.update(Map.of(), true);
