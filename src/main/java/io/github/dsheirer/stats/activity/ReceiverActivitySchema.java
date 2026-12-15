@@ -1008,9 +1008,7 @@ public class ReceiverActivitySchema
     {
         if(!configurationAccepts(connection, activity.configurationId(), receiverKindCode(activity.receiverKind()), protocolCode(activity.protocol()), activity.identityDomain())) return null;
         long channelId = upsertReceiverChannel(connection, ReceiverChannelMetadata.from(activity), activity.receiverKind() == ReceiverActivityRecords.ReceiverKind.TRUNKED_SITE);
-        if(channelId <= 0) return null;
-        if(TrunkedIdentityPolicy.protocolFamilyCode(protocolCode(activity.protocol())) == TrunkedIdentityPolicy.PROTOCOL_P25 &&
-            !matchesCurrentP25Generation(selectReceiverChannelIdentity(connection, activity.configurationId()), activity)) return null;
+        if(channelId <= 0 || !matchesActivityGeneration(connection, activity)) return null;
         RadioSystemSchema.RadioSystem system = activity.receiverKind() == ReceiverActivityRecords.ReceiverKind.TRUNKED_SITE ?
             RadioSystemSchema.ensureReceiverRadioSystem(connection, channelId, activity.observedAtEpochMilliseconds(), activity.identityDomain(),
                 activity.wacn(), activity.systemId(), activity.radioSystemKey()) : null;
@@ -1032,7 +1030,7 @@ public class ReceiverActivitySchema
 
         long channelId = upsertReceiverChannel(connection, ReceiverChannelMetadata.from(activity),
             activity.receiverKind() == ReceiverActivityRecords.ReceiverKind.TRUNKED_SITE);
-        if(channelId <= 0)
+        if(channelId <= 0 || !matchesActivityGeneration(connection, activity))
         {
             return null;
         }
@@ -1081,7 +1079,8 @@ public class ReceiverActivitySchema
         for(ReceiverActivityRecords.ActivityEvent activity: accepted)
         {
             long channelId = channelIds.getOrDefault(activity.configurationId(), 0L);
-            if(channelId > 0)
+            // An earlier observation in this batch may have changed the current system.
+            if(channelId > 0 && matchesActivityGeneration(connection, activity))
             {
                 recordAcceptedActivity(connection, activity, detailedEventHistoryEnabled, channelId, batch);
             }
@@ -1094,15 +1093,6 @@ public class ReceiverActivitySchema
                                                RadioSystemSchema.ActivityBatch batch) throws SQLException
     {
         Long activityId = null;
-        int activityProtocol = TrunkedIdentityPolicy.protocolFamilyCode(protocolCode(activity.protocol()));
-        ReceiverChannelIdentity channel = selectReceiverChannelIdentity(connection, activity.configurationId());
-
-        if(activityProtocol == TrunkedIdentityPolicy.PROTOCOL_P25 &&
-            !matchesCurrentP25Generation(channel, activity))
-        {
-            return null;
-        }
-
         if(activity.receiverKind() == ReceiverActivityRecords.ReceiverKind.TRUNKED_SITE)
         {
             RadioSystemSchema.RadioSystem radioSystem =
@@ -1112,8 +1102,8 @@ public class ReceiverActivitySchema
             {
                 //Before P25 broadcasts a complete WACN + System ID, retain optional detail against the saved
                 //channel without inventing a provisional Radio System or canonical system identities.
-                if(activityProtocol == TrunkedIdentityPolicy.PROTOCOL_P25 && detailedEventHistoryEnabled &&
-                    activity.action() != ReceiverActivityRecords.Action.CONTINUE)
+                if(detailedEventHistoryEnabled && activity.action() != ReceiverActivityRecords.Action.CONTINUE &&
+                    TrunkedIdentityPolicy.protocolFamilyCode(protocolCode(activity.protocol())) == TrunkedIdentityPolicy.PROTOCOL_P25)
                 {
                     activityId = insertReceiverActivityEvent(connection, activity, channelId, null);
                 }
@@ -4700,41 +4690,43 @@ public class ReceiverActivitySchema
         }
     }
 
+    // Naming the system columns in an UPDATE makes SQLite check dependent rows even for a self-assignment.
+    // RadioSystemSchema owns trunked assignment changes. Conventional channels clear both fields.
+    private static final String UPSERT_RECEIVER_CHANNEL = """
+        INSERT INTO receiver_channel(configuration_id,first_seen_ms,last_seen_ms,name,system_name,site_name,
+            channel_kind,decoder_type,address_domain_code,alias_list_id,alias_list_name,primary_frequency_hz,
+            assigned_talkgroup)
+        SELECT configured.configuration_id,?,?,configured.name,configured.system_name,configured.site_name,
+            configured.channel_kind,configured.decoder_type,configured.address_domain_code,
+            configured.alias_list_id,coalesce(list.name,''),configured.primary_frequency_hz,
+            CASE WHEN configured.decoder_type IN ('AM','NBFM') THEN
+                coalesce(json_extract(configured.config_json,'$.decodeConfiguration.talkgroup'),1) END
+        FROM configuration_channel configured LEFT JOIN alias_list list ON list.id=configured.alias_list_id
+        WHERE configured.configuration_id=?
+        ON CONFLICT(configuration_id) DO UPDATE SET
+            first_seen_ms=min(receiver_channel.first_seen_ms,excluded.first_seen_ms),
+            last_seen_ms=max(receiver_channel.last_seen_ms,excluded.last_seen_ms),
+            name=excluded.name,system_name=excluded.system_name,site_name=excluded.site_name,
+            channel_kind=excluded.channel_kind,decoder_type=excluded.decoder_type,
+            address_domain_code=excluded.address_domain_code,alias_list_id=excluded.alias_list_id,
+            alias_list_name=excluded.alias_list_name,primary_frequency_hz=excluded.primary_frequency_hz,
+            assigned_talkgroup=excluded.assigned_talkgroup
+        """;
+    private static final String UPSERT_TRUNKED_CHANNEL = UPSERT_RECEIVER_CHANNEL + "RETURNING id";
+    private static final String UPSERT_CONVENTIONAL_CHANNEL = UPSERT_RECEIVER_CHANNEL +
+        ", radio_system_id=NULL, radio_system_assigned_at_ms=NULL RETURNING id";
+
     private static long upsertReceiverChannel(Connection connection, ReceiverChannelMetadata metadata,
                                              boolean trunked)
         throws SQLException
     {
         if(metadata == null) return 0;
-        // Capture descriptive context in the same owner upsert; unchanged batches do not issue a second write.
-        try(PreparedStatement statement = connection.prepareStatement("""
-            INSERT INTO receiver_channel(configuration_id,first_seen_ms,last_seen_ms,name,system_name,site_name,
-                channel_kind,decoder_type,address_domain_code,alias_list_id,alias_list_name,primary_frequency_hz,
-                assigned_talkgroup)
-            SELECT configured.configuration_id,?,?,configured.name,configured.system_name,configured.site_name,
-                configured.channel_kind,configured.decoder_type,configured.address_domain_code,
-                configured.alias_list_id,coalesce(list.name,''),configured.primary_frequency_hz,
-                CASE WHEN configured.decoder_type IN ('AM','NBFM') THEN
-                    coalesce(json_extract(configured.config_json,'$.decodeConfiguration.talkgroup'),1) END
-            FROM configuration_channel configured LEFT JOIN alias_list list ON list.id=configured.alias_list_id
-            WHERE configured.configuration_id=?
-            ON CONFLICT(configuration_id) DO UPDATE SET
-                first_seen_ms=min(receiver_channel.first_seen_ms,excluded.first_seen_ms),
-                last_seen_ms=max(receiver_channel.last_seen_ms,excluded.last_seen_ms),
-                radio_system_id=CASE WHEN ? THEN receiver_channel.radio_system_id END,
-                radio_system_assigned_at_ms=CASE WHEN ? THEN receiver_channel.radio_system_assigned_at_ms END,
-                name=excluded.name,system_name=excluded.system_name,site_name=excluded.site_name,
-                channel_kind=excluded.channel_kind,decoder_type=excluded.decoder_type,
-                address_domain_code=excluded.address_domain_code,alias_list_id=excluded.alias_list_id,
-                alias_list_name=excluded.alias_list_name,primary_frequency_hz=excluded.primary_frequency_hz,
-                assigned_talkgroup=excluded.assigned_talkgroup
-            RETURNING id
-            """))
+        try(PreparedStatement statement = connection.prepareStatement(
+            trunked ? UPSERT_TRUNKED_CHANNEL : UPSERT_CONVENTIONAL_CHANNEL))
         {
             statement.setLong(1, metadata.firstSeenEpochMilliseconds());
             statement.setLong(2, metadata.lastSeenEpochMilliseconds());
             statement.setString(3, metadata.configurationId());
-            statement.setBoolean(4, trunked);
-            statement.setBoolean(5, trunked);
             try(ResultSet result=statement.executeQuery()) { return result.next() ? result.getLong(1) : 0; }
         }
     }
@@ -5676,6 +5668,13 @@ public class ReceiverActivitySchema
     {
         return channel != null && channel.kindCode() == kindCode &&
             TrunkedIdentityPolicy.protocolFamilyCode(channel.protocolCode()) == protocolFamilyCode;
+    }
+
+    private static boolean matchesActivityGeneration(Connection connection, ReceiverActivityRecords.ActivityEvent activity)
+        throws SQLException
+    {
+        return TrunkedIdentityPolicy.protocolFamilyCode(protocolCode(activity.protocol())) != TrunkedIdentityPolicy.PROTOCOL_P25 ||
+            matchesCurrentP25Generation(selectReceiverChannelIdentity(connection, activity.configurationId()), activity);
     }
 
     private static boolean matchesCurrentP25Generation(ReceiverChannelIdentity channel,

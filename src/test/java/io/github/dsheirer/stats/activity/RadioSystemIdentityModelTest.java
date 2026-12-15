@@ -99,6 +99,46 @@ class RadioSystemIdentityModelTest
     }
 
     @Test
+    void routineTrunkedActivityRefreshesTheChannelWithoutWritingItsSystemAssignment() throws Exception
+    {
+        try(Connection connection = open())
+        {
+            insertChannel(connection, P25_A, "TRUNKED", "P25_PHASE1", 1, "P25 A", correlation(1));
+            // SQLite fires UPDATE OF even when the statement assigns a column its existing value.
+            execute(connection, "CREATE TEMP TABLE assignment_writes(assigned_at_ms INTEGER)");
+            execute(connection, """
+                CREATE TEMP TRIGGER audit_assignment AFTER UPDATE OF radio_system_id, radio_system_assigned_at_ms
+                ON main.receiver_channel BEGIN
+                    INSERT INTO assignment_writes VALUES (NEW.radio_system_assigned_at_ms);
+                END
+                """);
+
+            record(connection, trunked(P25_A, "APCO25", 0xBEE00, 0x3A9, 91, 100));
+            long channel = channelId(connection, P25_A);
+            long system = radioSystemId(connection, P25_A);
+            assertEquals(1, scalar(connection, "SELECT COUNT(*) FROM assignment_writes"));
+
+            ReceiverActivitySchema.recordActivityBatch(connection,
+                List.of(trunked(P25_A, "APCO25", 0xBEE00, 0x3A9, 92, 200)), true);
+            assertEquals(1, scalar(connection, "SELECT COUNT(*) FROM assignment_writes"));
+            assertEquals(system, radioSystemId(connection, P25_A));
+            assertEquals(200, scalar(connection, "SELECT last_seen_ms FROM receiver_channel WHERE id=" + channel));
+
+            // After a switch within the batch, only a complete identity can attribute older activity.
+            ReceiverActivitySchema.recordActivityBatch(connection, List.of(
+                trunked(P25_A, "APCO25", 0xBEE00, 0x3AA, 93, 300),
+                trunked(P25_A, "APCO25", null, null, 94, 240),
+                trunked(P25_A, "APCO25", 0xBEE00, 0x3A9, 95, 250)), true);
+            assertEquals(2, scalar(connection, "SELECT COUNT(*) FROM assignment_writes"));
+            assertEquals(300, scalar(connection, "SELECT max(assigned_at_ms) FROM assignment_writes"));
+            assertEquals(channel, channelId(connection, P25_A));
+            assertEquals("p25:bee00:3aa", systemKey(connection, radioSystemId(connection, P25_A)));
+            assertEquals(0, scalar(connection, "SELECT COUNT(*) FROM receiver_activity_event WHERE observed_at_ms=240"));
+            assertEquals(system, scalar(connection, "SELECT radio_system_id FROM receiver_activity_event WHERE observed_at_ms=250"));
+        }
+    }
+
+    @Test
     void interruptedP25BindingSaveRestoresOnlyThatChannelsVerifiedSiteBeforeAnotherSnapshot() throws Exception
     {
         Path database = mTemporaryFolder.resolve("interrupted-p25-binding.sqlite");
