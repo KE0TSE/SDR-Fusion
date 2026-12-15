@@ -17,6 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import io.github.dsheirer.sdrplay.SDRplayError;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -26,9 +31,46 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 class TunerManagerUsbRescanTest
 {
+    @Test
+    void missingSdrplayApiWarnsOncePerStartupAndServiceFailuresAlwaysWarn()
+    {
+        Logger logger = (Logger)LoggerFactory.getLogger(TunerManager.class);
+        var messages = new ListAppender<ILoggingEvent>();
+        TunerManager manager = new TunerManager(null);
+        TunerManager nextStartup = new TunerManager(null);
+        var failure = new IllegalStateException("Simulated discovery failure");
+        messages.start();
+        logger.addAppender(messages);
+        try
+        {
+            manager.logSdrplayDiscoveryFailure(SDRplayError.API_NOT_FOUND, failure);
+            manager.logSdrplayDiscoveryFailure(SDRplayError.API_NOT_FOUND, failure);
+            manager.logSdrplayDiscoveryFailure(SDRplayError.SERVICE_NOT_RESPONDING, failure);
+            manager.logSdrplayDiscoveryFailure(SDRplayError.SERVICE_NOT_RESPONDING, failure);
+            manager.logSdrplayDiscoveryFailure(SDRplayError.API_NOT_FOUND, failure);
+            nextStartup.logSdrplayDiscoveryFailure(SDRplayError.API_NOT_FOUND, failure);
+
+            var warnings = messages.list.stream().filter(e -> e.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+            assertEquals(4, warnings.size());
+            assertTrue(warnings.getFirst().contains("restart VCE"));
+            assertEquals(warnings.getFirst(), warnings.getLast());
+            assertTrue(warnings.get(1).contains("retaining existing tuners"));
+            assertEquals(warnings.get(1), warnings.get(2));
+        }
+        finally
+        {
+            logger.detachAppender(messages);
+            messages.stop();
+            manager.stop();
+            nextStartup.stop();
+        }
+    }
+
     @Test
     void manualRequestDuringAutomaticScanCompletesOnlyAfterExplicitPass() throws Exception
     {

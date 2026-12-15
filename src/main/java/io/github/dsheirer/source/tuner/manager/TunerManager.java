@@ -46,6 +46,7 @@ import io.github.dsheirer.source.tuner.recording.RecordingTunerConfiguration;
 import io.github.dsheirer.source.tuner.sdrplay.DiscoveredRspTuner;
 import io.github.dsheirer.source.tuner.sdrplay.RspException;
 import io.github.dsheirer.sdrplay.SDRplay;
+import io.github.dsheirer.sdrplay.SDRplayError;
 import io.github.dsheirer.sdrplay.SDRplayException;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceInfo;
 import io.github.dsheirer.source.tuner.sdrplay.api.device.DeviceType;
@@ -137,6 +138,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener
         return thread;
     });
     private SDRplay mSDRplay;
+    private boolean mSdrplayLoadWarningLogged;
     /**
      * Constructs an instance
      * @param userPreferences for preferences
@@ -937,8 +939,24 @@ public class TunerManager implements IDiscoveredTunerStatusListener
         catch(SDRplayException | RuntimeException | LinkageError failure)
         {
             mUsbRecoveryMonitor.failed(apiIdentity, 0);
-            mLog.warn("Unable to get SDRplay tuner inventory; retaining existing tuners", failure);
+            logSdrplayDiscoveryFailure(failure instanceof SDRplayException e ? e.error() : SDRplayError.OTHER, failure);
             return USB_RESCAN_FAILED;
+        }
+    }
+
+    /** Discovery is serialized. jSDRplay caches a native load failure for the lifetime of the process. */
+    void logSdrplayDiscoveryFailure(SDRplayError error, Throwable failure)
+    {
+        if(error == SDRplayError.API_NOT_FOUND)
+        {
+            if(mSdrplayLoadWarningLogged) return;
+            mSdrplayLoadWarningLogged = true;
+            mLog.warn("SDRplay support is unavailable. If you use an SDRplay radio, install or repair " +
+                "the SDRplay API and restart VCE.", failure);
+        }
+        else
+        {
+            mLog.warn("Unable to get SDRplay tuner inventory; retaining existing tuners", failure);
         }
     }
 
