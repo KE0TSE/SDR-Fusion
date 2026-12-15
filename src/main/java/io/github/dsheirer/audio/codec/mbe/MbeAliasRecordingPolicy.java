@@ -3,7 +3,9 @@ package io.github.dsheirer.audio.codec.mbe;
 
 import io.github.dsheirer.alias.Alias;
 import io.github.dsheirer.alias.AliasList;
+import io.github.dsheirer.identifier.Form;
 import io.github.dsheirer.identifier.Identifier;
+import io.github.dsheirer.identifier.IdentifierClass;
 import io.github.dsheirer.identifier.IdentifierCollection;
 import io.github.dsheirer.identifier.Role;
 import io.github.dsheirer.identifier.integer.IntegerIdentifier;
@@ -35,15 +37,23 @@ final class MbeAliasRecordingPolicy
     private static Identifier<?> identity(MBECallSequence sequence, String value, Role role,
                                            IdentifierCollection context)
     {
-        Identifier<?> captured = matchingIdentity(context, role, value);
-        if(captured == null) captured = matchingIdentity(sequence.getRecordingIdentifiers(), role, value);
+        boolean group = role == Role.TO && ("GROUP".equals(sequence.getCallType()) ||
+            "GROUP BROADCAST".equals(sequence.getCallType()) || "GROUP CONFERENCE".equals(sequence.getCallType()));
+        // DMR identifiers can already describe the next call when its header closes the previous one.
+        // A radio and a talkgroup with the same number are distinct destinations.
+        Form destination = null;
+        if(role == Role.TO && "DMR".equals(sequence.getProtocol()))
+        {
+            if(group) destination = Form.TALKGROUP;
+            else if("INDIVIDUAL".equals(sequence.getCallType())) destination = Form.RADIO;
+        }
+        Identifier<?> captured = matchingIdentity(context, role, value, destination);
+        if(captured == null) captured = matchingIdentity(sequence.getRecordingIdentifiers(), role, value, destination);
         if(captured != null) return captured;
         int number;
         try { number = Integer.parseInt(value); }
         catch(NumberFormatException exception) { return null; }
         if(number <= 0) return null;
-        boolean group = role == Role.TO && ("GROUP".equals(sequence.getCallType()) ||
-            "GROUP BROADCAST".equals(sequence.getCallType()) || "GROUP CONFERENCE".equals(sequence.getCallType()));
         return switch(sequence.getProtocol())
         {
             case "APCO25", "APCO25-PHASE1", "APCO25-PHASE2" -> group ? APCO25Talkgroup.create(number) :
@@ -55,10 +65,12 @@ final class MbeAliasRecordingPolicy
             default -> null;
         };
     }
-    private static Identifier<?> matchingIdentity(IdentifierCollection context, Role role, String value)
+
+    private static Identifier<?> matchingIdentity(IdentifierCollection context, Role role, String value, Form destination)
     {
         if(context == null) return null;
-        Identifier<?> identity = role == Role.TO ? context.getToIdentifier() : context.getFromIdentifier();
+        Identifier<?> identity = destination != null ? context.getIdentifier(IdentifierClass.USER, destination, role) :
+            role == Role.TO ? context.getToIdentifier() : context.getFromIdentifier();
         if(identity == null || value == null) return null;
         if(value.equals(identity.toString())) return identity;
         if(identity instanceof IntegerIdentifier integer && value.equals(Integer.toString(integer.getValue()))) return identity;

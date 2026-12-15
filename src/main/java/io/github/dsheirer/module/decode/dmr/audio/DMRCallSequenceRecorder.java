@@ -19,7 +19,6 @@
 
 package io.github.dsheirer.module.decode.dmr.audio;
 
-
 import io.github.dsheirer.audio.codec.mbe.MBECallSequence;
 import io.github.dsheirer.audio.codec.mbe.MBECallSequenceRecorder;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionContext;
@@ -35,6 +34,8 @@ import io.github.dsheirer.module.decode.dmr.message.data.lc.full.GroupVoiceChann
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.UnitToUnitVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.hytera.HyteraGroupVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.hytera.HyteraUnitToUnitVoiceChannelUser;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityMaxVoiceChannelUser;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityPlusEncryptedVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityPlusWideAreaVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.MotorolaGroupVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.terminator.Terminator;
@@ -112,8 +113,8 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
         private final int mTimeslot;
         private TimeslotProcessor(int timeslot) { mTimeslot = timeslot; }
         private MBECallSequence mCallSequence;
-        private Identifier mFromIdentifier;
-        private Identifier mToIdentifier;
+        private Identifier<?> mFromIdentifier;
+        private Identifier<?> mToIdentifier;
         private String mCallType;
         private boolean mEncrypted = false;
         private VoiceEncryptionContext mCurrentEncryptionContext;
@@ -127,6 +128,10 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
         {
             if(mCallSequence != null)
             {
+                mCallSequence.setFromIdentifier(mFromIdentifier);
+                mCallSequence.setToIdentifier(mToIdentifier);
+                mCallSequence.setCallType(mCallType);
+                mCallSequence.setEncrypted(mEncrypted);
                 writeCallSequence(mCallSequence, null, mTimeslot);
             }
 
@@ -181,6 +186,13 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
          */
         private void process(VoiceHeader voiceHeader)
         {
+            // Start headers can repeat. Once this slot has voice, a new valid header starts another
+            // transmission even if the prior terminator was lost or the new link control is unreadable.
+            if(mCallSequence != null)
+            {
+                flush();
+            }
+
             if(voiceHeader.getLCMessage() instanceof FullLCMessage flc)
             {
                 process(flc);
@@ -195,10 +207,6 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
             if(mCallSequence == null)
             {
                 mCallSequence = newCallSequence(PROTOCOL, mTimeslot);
-                mCallSequence.setFromIdentifier(mFromIdentifier);
-                mCallSequence.setToIdentifier(mToIdentifier);
-                mCallSequence.setCallType(mCallType);
-                mCallSequence.setEncrypted(mEncrypted);
             }
 
             List<byte[]> voiceFrames = voiceMessage.getAMBEFrames();
@@ -214,7 +222,6 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
                     mCallSequence.addEncryptedVoiceFrame(baseTimestamp, frameBits.toHexString(),
                         mCurrentEncryptionContext.getAlgorithmId(), mCurrentEncryptionContext.getFeatureIdentifier(),
                         mCurrentEncryptionContext.getKeyId(), mCurrentEncryptionContext.getMessageIndicator());
-                    mCallSequence.setEncrypted(true);
                     mEncryptionContextDirty = false;
                 }
                 else
@@ -236,11 +243,6 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
                     parameters.getAlgorithm().getValue(), parameters.getKeyId(), parameters.getInitializationVector(),
                     parameters.getTimeslot(), null, parameters.getVendorValue());
                 mEncryptionContextDirty = true;
-
-                if(mCallSequence != null)
-                {
-                    mCallSequence.setEncrypted(true);
-                }
             }
         }
 
@@ -259,11 +261,6 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
                     mPendingEncryptionContext = new VoiceEncryptionContext(VoiceEncryptionProtocol.DMR,
                         encryption.getAlgorithm().getValue(), encryption.getKey(), parameters.getIv(),
                         voiceMessage.getTimeslot(), null, featureIdentifier);
-
-                    if(mCallSequence != null)
-                    {
-                        mCallSequence.setEncrypted(true);
-                    }
                 }
             }
         }
@@ -286,131 +283,55 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
                 syncPattern == DMRSyncPattern.DIRECT_VOICE_TIMESLOT_2;
         }
 
-        /**
-         * Process full link control messages to extract call details
-         */
         private void process(FullLCMessage message)
         {
-            if(message.isValid())
+            if(!message.isValid())
             {
-                switch(message.getOpcode())
-                {
-                    case FULL_MOTOROLA_GROUP_VOICE_CHANNEL_USER:
-                        if(message instanceof MotorolaGroupVoiceChannelUser cpvcu)
-                        {
-                            if(mCallSequence == null)
-                            {
-                                mFromIdentifier = cpvcu.getRadio();
-                                mToIdentifier = cpvcu.getTalkgroup();
-                                mEncrypted = cpvcu.getServiceOptions().isEncrypted();
-                                mCallType = CALL_TYPE_GROUP;
-                            }
-                            else
-                            {
-                                mCallSequence.setFromIdentifier(cpvcu.getRadio());
-                                mCallSequence.setToIdentifier(cpvcu.getTalkgroup());
-                                mCallSequence.setEncrypted(cpvcu.getServiceOptions().isEncrypted());
-                                mCallSequence.setCallType(CALL_TYPE_GROUP);
-                            }
-                        }
-                        break;
-                    case FULL_CAPACITY_PLUS_WIDE_AREA_VOICE_CHANNEL_USER:
-                        if(message instanceof CapacityPlusWideAreaVoiceChannelUser cpwavcu)
-                        {
-                            if(mCallSequence == null)
-                            {
-                                mToIdentifier = cpwavcu.getTalkgroup();
-                                mEncrypted = cpwavcu.getServiceOptions().isEncrypted();
-                                mCallType = CALL_TYPE_GROUP;
-                            }
-                            else
-                            {
-                                mCallSequence.setToIdentifier(cpwavcu.getTalkgroup());
-                                mCallSequence.setEncrypted(cpwavcu.getServiceOptions().isEncrypted());
-                                mCallSequence.setCallType(CALL_TYPE_GROUP);
-                            }
-                        }
-                        break;
-                    case FULL_HYTERA_GROUP_VOICE_CHANNEL_USER:
-                        if(message instanceof HyteraGroupVoiceChannelUser hgvcu)
-                        {
-                            if(mCallSequence == null)
-                            {
-                                mToIdentifier = hgvcu.getTalkgroup();
-                                mFromIdentifier = hgvcu.getSourceRadio();
-                                mCallType = CALL_TYPE_GROUP;
-                                mEncrypted = hgvcu.isEncrypted();
-                            }
-                            else
-                            {
-                                mCallSequence.setToIdentifier(hgvcu.getTalkgroup());
-                                mCallSequence.setFromIdentifier(hgvcu.getSourceRadio());
-                                mCallSequence.setCallType(CALL_TYPE_GROUP);
-                                mCallSequence.setEncrypted(hgvcu.isEncrypted());
-                            }
-                        }
-                        break;
-                    case FULL_HYTERA_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
-                        if(message instanceof HyteraUnitToUnitVoiceChannelUser huuvcu)
-                        {
-                            if(mCallSequence == null)
-                            {
-                                mToIdentifier = huuvcu.getTargetRadio();
-                                mFromIdentifier = huuvcu.getSourceRadio();
-                                mCallType = CALL_TYPE_INDIVIDUAL;
-                                mEncrypted = huuvcu.isEncrypted();
-                            }
-                            else
-                            {
-                                mCallSequence.setToIdentifier(huuvcu.getTargetRadio());
-                                mCallSequence.setFromIdentifier(huuvcu.getSourceRadio());
-                                mCallSequence.setCallType(CALL_TYPE_INDIVIDUAL);
-                                mCallSequence.setEncrypted(huuvcu.isEncrypted());
-                            }
-                        }
-                        break;
-                    case FULL_STANDARD_GROUP_VOICE_CHANNEL_USER:
-                        if(message instanceof GroupVoiceChannelUser gvcu)
-                        {
-                            if(mCallSequence == null)
-                            {
-                                mFromIdentifier = gvcu.getRadio();
-                                mToIdentifier = gvcu.getTalkgroup();
-                                mCallType = CALL_TYPE_GROUP;
-                                mEncrypted = gvcu.getServiceOptions().isEncrypted();
-                            }
-                            else
-                            {
-                                mCallSequence.setFromIdentifier(gvcu.getRadio());
-                                mCallSequence.setToIdentifier(gvcu.getTalkgroup());
-                                mCallSequence.setCallType(CALL_TYPE_GROUP);
-                                mCallSequence.setEncrypted(gvcu.getServiceOptions().isEncrypted());
-                            }
-                        }
-                        break;
-                    case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER, FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
-                        if(message instanceof UnitToUnitVoiceChannelUser uuvcu)
-                        {
-                            if(mCallSequence == null)
-                            {
-                                mFromIdentifier = uuvcu.getSourceRadio();
-                                mToIdentifier = uuvcu.getTargetRadio();
-                                mCallType = CALL_TYPE_INDIVIDUAL;
-                                mEncrypted = uuvcu.getServiceOptions().isEncrypted();
-                            }
-                            else
-                            {
-                                mCallSequence.setFromIdentifier(uuvcu.getSourceRadio());
-                                mCallSequence.setToIdentifier(uuvcu.getTargetRadio());
-                                mCallSequence.setCallType(CALL_TYPE_INDIVIDUAL);
-                                mCallSequence.setEncrypted(uuvcu.getServiceOptions().isEncrypted());
-                            }
-                        }
-                        break;
-                    default:
-                        break;
-                }
+                return;
             }
+
+            // Capacity Max talker aliases also inherit voice service options. Only voice users identify a call.
+            switch(message)
+            {
+                case MotorolaGroupVoiceChannelUser user -> updateCall(user.getRadio(), user.getTalkgroup(),
+                    CALL_TYPE_GROUP, user.getServiceOptions().isEncrypted());
+                case CapacityMaxVoiceChannelUser user -> updateCall(user.getRadio(), user.getTalkgroup(),
+                    CALL_TYPE_GROUP, user.getServiceOptions().isEncrypted());
+                case CapacityPlusEncryptedVoiceChannelUser user -> updateCall(user.getRadio(), user.getTalkgroup(),
+                    CALL_TYPE_GROUP, user.getServiceOptions().isEncrypted());
+                case CapacityPlusWideAreaVoiceChannelUser user -> updateCall(user.getRadio(), user.getTalkgroup(),
+                    CALL_TYPE_GROUP, user.getServiceOptions().isEncrypted());
+                case GroupVoiceChannelUser user -> updateCall(user.getRadio(), user.getTalkgroup(),
+                    CALL_TYPE_GROUP, user.getServiceOptions().isEncrypted());
+                case UnitToUnitVoiceChannelUser user -> updateCall(user.getSourceRadio(), user.getTargetRadio(),
+                    CALL_TYPE_INDIVIDUAL, user.getServiceOptions().isEncrypted());
+                case HyteraGroupVoiceChannelUser user -> updateCall(user.getSourceRadio(), user.getTalkgroup(),
+                    CALL_TYPE_GROUP, user.isEncrypted());
+                case HyteraUnitToUnitVoiceChannelUser user -> updateCall(user.getSourceRadio(), user.getTargetRadio(),
+                    CALL_TYPE_INDIVIDUAL, user.isEncrypted());
+                default -> {}
+            }
+        }
+
+        private void updateCall(Identifier<?> from, Identifier<?> to, String type, boolean encrypted)
+        {
+            if((mCallType != null && !mCallType.equals(type)) ||
+                (mFromIdentifier != null && from.isValid() && !mFromIdentifier.equals(from)) ||
+                (mToIdentifier != null && to.isValid() && !mToIdentifier.equals(to)))
+            {
+                // Late control cannot relabel recorded frames. Before any voice, a different caller
+                // or destination replaces the entire pending header, including its protection state.
+                if(mCallSequence != null)
+                {
+                    return;
+                }
+                flush();
+            }
+
+            if(from.isValid()) mFromIdentifier = from;
+            if(to.isValid()) mToIdentifier = to;
+            mCallType = type;
+            mEncrypted |= encrypted;
         }
     }
 }
