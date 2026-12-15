@@ -63,6 +63,8 @@ public enum VoiceEncryptionAlgorithm
     DMR_DMRA_AES_256(VoiceEncryptionProtocol.DMR, 0x25, "AES256", "DMRA AES-256", 32),
     DMR_HYTERA_ENHANCED_PRIVACY_2(VoiceEncryptionProtocol.DMR, 0x26, "HYT-E2",
         "Hytera Enhanced Privacy 2", null),
+    // Configuration only. No Motorola Basic Privacy algorithm number is sent in the DMR privacy indication.
+    DMR_MOTOROLA_BASIC_PRIVACY(VoiceEncryptionProtocol.DMR, 0xFE, "MOT-BP", "Motorola Basic Privacy", 1),
     NXDN_SCRAMBLER(VoiceEncryptionProtocol.NXDN, 0x01, "SCRAM", "Scrambler", 2),
     NXDN_DES_OFB(VoiceEncryptionProtocol.NXDN, 0x02, "DESOFB", "DES-OFB", 8),
     NXDN_AES_256_OFB(VoiceEncryptionProtocol.NXDN, 0x03, "AES256", "AES-256-OFB", 32);
@@ -150,12 +152,18 @@ public enum VoiceEncryptionAlgorithm
         return "0x" + Integer.toHexString(value).toUpperCase();
     }
 
+    private static VoiceEncryptionAlgorithm fromSignaling(VoiceEncryptionProtocol protocol, int value)
+    {
+        VoiceEncryptionAlgorithm algorithm = fromValue(protocol, value);
+        return algorithm == DMR_MOTOROLA_BASIC_PRIVACY ? null : algorithm;
+    }
+
     /**
      * Compact label for a protocol-scoped algorithm value.
      */
     public static String getCompactLabel(VoiceEncryptionProtocol protocol, int value)
     {
-        VoiceEncryptionAlgorithm algorithm = fromValue(protocol, value);
+        VoiceEncryptionAlgorithm algorithm = fromSignaling(protocol, value);
         return algorithm != null ? algorithm.getCompactLabel() : "ALG:" + toHex(value);
     }
 
@@ -164,7 +172,7 @@ public enum VoiceEncryptionAlgorithm
      */
     public static String getFullLabel(VoiceEncryptionProtocol protocol, int value)
     {
-        VoiceEncryptionAlgorithm algorithm = fromValue(protocol, value);
+        VoiceEncryptionAlgorithm algorithm = fromSignaling(protocol, value);
         return algorithm != null ? algorithm.getFullLabel() : "ALG:" + toHex(value);
     }
 

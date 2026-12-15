@@ -7,7 +7,7 @@ function createEncryptionKeySnapshot(keys = null, revision = 'a'.repeat(64)) {
     { id: 'APCO25', label: 'P25', algorithms: [algorithm(129, 'DES-OFB', 8),
       algorithm(132, 'AES-256', 32), algorithm(170, 'ADP', 5, 1)] },
     { id: 'DMR', label: 'DMR', algorithms: [algorithm(33, 'DMRA RC4/EP', 5),
-      algorithm(36, 'DMRA AES-128', 16), algorithm(37, 'DMRA AES-256', 32)] },
+      algorithm(36, 'DMRA AES-128', 16), algorithm(37, 'DMRA AES-256', 32), algorithm(254, 'Motorola Basic Privacy', 1)] },
     { id: 'NXDN', label: 'NXDN', algorithms: [algorithm(1, 'Scrambler', 2),
       algorithm(2, 'DES-OFB', 8), algorithm(3, 'AES-256-OFB', 32)] }
   ], keys: keys || [

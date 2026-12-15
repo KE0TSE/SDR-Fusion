@@ -51,20 +51,33 @@ public class VoiceEncryptionKeyResolver
             return mPreference.resolve(context);
         }
 
-        Collection<VoiceEncryptionKey> keys = mStaticKeys;
+        return resolve(mStaticKeys, context);
+    }
 
+    public static Optional<VoiceEncryptionKey> resolve(Collection<VoiceEncryptionKey> keys, VoiceEncryptionContext context)
+    {
+        VoiceEncryptionKey match = null;
         if(keys != null)
         {
             for(VoiceEncryptionKey key: keys)
             {
                 if(key.matches(context))
                 {
-                    return Optional.of(key);
+                    if(!context.isMotorolaBasicPrivacy())
+                    {
+                        return Optional.of(key);
+                    }
+                    // No over-the-air selector can distinguish two configurations for the same destination.
+                    if(match != null)
+                    {
+                        return Optional.empty();
+                    }
+                    match = key;
                 }
             }
         }
 
-        return Optional.empty();
+        return Optional.ofNullable(match);
     }
 
     public boolean hasKeys()

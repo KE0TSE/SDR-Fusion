@@ -37,6 +37,7 @@ import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptor;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptorFactory;
 import io.github.dsheirer.audio.squelch.SquelchState;
 import io.github.dsheirer.audio.squelch.SquelchStateEvent;
+import io.github.dsheirer.identifier.IdentifierCollection;
 import io.github.dsheirer.identifier.IdentifierUpdateNotification;
 import io.github.dsheirer.identifier.IdentifierUpdateProvider;
 import io.github.dsheirer.identifier.Role;
@@ -54,6 +55,7 @@ import io.github.dsheirer.module.decode.dmr.message.data.lc.full.AbstractVoiceCh
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.EncryptionParameters;
 import io.github.dsheirer.module.decode.dmr.message.data.terminator.Terminator;
 import io.github.dsheirer.module.decode.dmr.message.type.EncryptionAlgorithm;
+import io.github.dsheirer.module.decode.dmr.message.type.Vendor;
 import io.github.dsheirer.module.decode.dmr.message.voice.VoiceEMBMessage;
 import io.github.dsheirer.module.decode.dmr.message.voice.AMBEFrameValidator;
 import io.github.dsheirer.module.decode.dmr.message.voice.VoiceMessage;
@@ -61,6 +63,7 @@ import io.github.dsheirer.module.decode.dmr.message.voice.embedded.EmbeddedParam
 import io.github.dsheirer.module.decode.dmr.message.voice.embedded.EmbeddedEncryptionParameters;
 import io.github.dsheirer.module.decode.dmr.sync.DMRSyncPattern;
 import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionAlgorithm;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
 import io.github.dsheirer.protocol.Protocol;
 import io.github.dsheirer.sample.Listener;
@@ -98,6 +101,8 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
     private VoiceFrameDecryptor mVoiceFrameDecryptor;
     private VoiceEncryptionContext mPendingEncryptionContext;
     private boolean mVoicePayloadObserved;
+    private boolean mBasicPrivacyBlocked;
+    private String mBasicPrivacyScope;
 
     /**
      * Constructs an instance
@@ -165,6 +170,8 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
         mVoiceFrameDecryptor = null;
         mPendingEncryptionContext = null;
         mVoicePayloadObserved = false;
+        mBasicPrivacyBlocked = false;
+        mBasicPrivacyScope = null;
     }
 
     @Override
@@ -205,13 +212,17 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
             mVoicePayloadObserved = false;
         }
 
-        if(message instanceof PiHeader pi && pi.getLCMessage() instanceof EncryptionParameters ep &&
-            ep.isValid())
+        if(message instanceof PiHeader pi)
         {
-            mEncryptionState = CallEncryptionState.ENCRYPTED;
-            observedEncryptionState = mEncryptionState;
-            mPendingEncryptionContext = null;
-            mVoiceFrameDecryptor = hasAudioCodec() ? createDecryptor(createContext(ep)) : null;
+            // Never fall back to Basic Privacy on a missing, unsupported or unusable explicit algorithm.
+            blockBasicPrivacy();
+            if(pi.getLCMessage() instanceof EncryptionParameters ep && ep.isValid())
+            {
+                mEncryptionState = CallEncryptionState.ENCRYPTED;
+                observedEncryptionState = mEncryptionState;
+                mPendingEncryptionContext = null;
+                mVoiceFrameDecryptor = hasAudioCodec() ? createDecryptor(createContext(ep)) : null;
+            }
         }
 
         if(message instanceof VoiceMessage voiceMessage && isVoiceSuperframeStart(voiceMessage) &&
@@ -252,12 +263,17 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
         else if(message instanceof VoiceHeader vh && vh.isValid() &&
             vh.getLCMessage() instanceof AbstractVoiceChannelUser vcu && vcu.isValid())
         {
-            observedEncryptionState = CallEncryptionState.fromEncrypted(vcu.getServiceOptions().isEncrypted());
+            observedEncryptionState = observeVoiceUser(vcu);
         }
         //The message processor also emits embedded Full Link Control separately during an ongoing call.
         else if(message instanceof AbstractVoiceChannelUser avcu && avcu.isValid())
         {
-            observedEncryptionState = CallEncryptionState.fromEncrypted(avcu.getServiceOptions().isEncrypted());
+            observedEncryptionState = observeVoiceUser(avcu);
+        }
+
+        if(observedEncryptionState == CallEncryptionState.CLEAR)
+        {
+            blockBasicPrivacy();
         }
 
         //Keep the established audio decision while passing every valid observation to the shared call's conflict
@@ -400,6 +416,47 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
         }
     }
 
+    private CallEncryptionState observeVoiceUser(AbstractVoiceChannelUser user)
+    {
+        boolean encrypted = user.getServiceOptions().isEncrypted();
+        if(encrypted && !mBasicPrivacyBlocked && hasAudioCodec() &&
+            (mBasicPrivacyScope != null || mEncryptionKeyResolver.hasKeys()))
+        {
+            // A privacy flag alone never identifies BP. Only the configured destination on Motorola voice LC
+            // is eligible. Keep the local selection separate from received call/recording metadata.
+            if(user.getVendor() != Vendor.MOTOROLA_CAPACITY_PLUS || user.isEncrypted())
+            {
+                blockBasicPrivacy();
+            }
+            else
+            {
+                VoiceEncryptionContext context = new VoiceEncryptionContext(VoiceEncryptionProtocol.DMR,
+                    VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue(), 0, null, getTimeslot(),
+                    new IdentifierCollection(user.getIdentifiers()));
+                if(mBasicPrivacyScope == null)
+                {
+                    mBasicPrivacyScope = context.getScopeSummary();
+                    mVoiceFrameDecryptor = createDecryptor(context);
+                }
+                else if(!mBasicPrivacyScope.equals(context.getScopeSummary()))
+                {
+                    blockBasicPrivacy();
+                }
+            }
+        }
+        return CallEncryptionState.fromEncrypted(encrypted);
+    }
+
+    private void blockBasicPrivacy()
+    {
+        mBasicPrivacyBlocked = true;
+        if(mBasicPrivacyScope != null)
+        {
+            mBasicPrivacyScope = null;
+            mVoiceFrameDecryptor = null;
+        }
+    }
+
     private VoiceFrameDecryptor createDecryptor(VoiceEncryptionContext context)
     {
         if(context == null)
@@ -432,6 +489,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
 
             if(parameters.getShortBurst() instanceof EmbeddedEncryptionParameters encryptionParameters)
             {
+                blockBasicPrivacy();
                 mEncryptionState = CallEncryptionState.ENCRYPTED;
 
                 if(parameters.hasIv() && encryptionParameters.getAlgorithm() != EncryptionAlgorithm.UNKNOWN)

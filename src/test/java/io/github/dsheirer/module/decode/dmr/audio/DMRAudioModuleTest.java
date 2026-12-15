@@ -11,6 +11,7 @@
 
 package io.github.dsheirer.module.decode.dmr.audio;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -21,15 +22,25 @@ import io.github.dsheirer.audio.call.AudioCallEvent;
 import io.github.dsheirer.audio.call.AudioCallEventType;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.audio.call.VoiceFrameFingerprint;
+import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionKeyResolver;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptor;
+import io.github.dsheirer.audio.codec.mbe.decrypt.dmr.DmrAmbeAdapter;
 import io.github.dsheirer.bits.BinaryMessage;
 import io.github.dsheirer.bits.CorrectedBinaryMessage;
+import io.github.dsheirer.module.decode.dmr.message.data.header.PiHeader;
 import io.github.dsheirer.module.decode.dmr.message.data.header.VoiceHeader;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.LCOpcode;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.EncryptionParameters;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.GroupVoiceChannelUser;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.UnitToUnitVoiceChannelUser;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.MotorolaGroupVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.terminator.Terminator;
 import io.github.dsheirer.module.decode.dmr.message.voice.VoiceAMessage;
 import io.github.dsheirer.module.decode.dmr.sync.DMRSyncPattern;
 import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionAlgorithm;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionKey;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -473,8 +484,97 @@ class DMRAudioModuleTest
         return new GroupVoiceChannelUser(linkControlBits, timestamp, timeslot);
     }
 
+    @Test
+    void basicPrivacyRequiresMatchingMotorolaVoiceAndYieldsToExplicitSignaling() throws Exception
+    {
+        TestAudioCodec codec = new TestAudioCodec();
+        DMRAudioModule module = new DMRAudioModule(new UserPreferences(), AliasList.empty("BP"), TIMESLOT)
+        {
+            @Override protected boolean hasAudioCodec() { return true; }
+            @Override public IAudioCodec getAudioCodec() { return codec; }
+        };
+        try
+        {
+            VoiceEncryptionKey key = new VoiceEncryptionKey();
+            key.setProtocol(VoiceEncryptionProtocol.DMR);
+            key.setAlgorithmId(VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue());
+            key.setKeyHex("25");
+            key.setScope("Talkgroup 91");
+            Field resolver = DMRAudioModule.class.getDeclaredField("mEncryptionKeyResolver");
+            resolver.setAccessible(true);
+            resolver.set(module, new VoiceEncryptionKeyResolver(List.of(key)));
+            module.setAudioCallEventListener(mEvents::add);
+
+            CorrectedBinaryMessage bits = new CorrectedBinaryMessage(72);
+            bits.load(8, 8, 0x10);
+            bits.load(16, 8, 0x40);
+            bits.load(24, 24, 91);
+            bits.load(48, 24, 1234567);
+            var group = new MotorolaGroupVoiceChannelUser(bits, 1000, TIMESLOT);
+            var header = new VoiceHeader(DMRSyncPattern.BASE_STATION_DATA, new CorrectedBinaryMessage(288),
+                null, null, 1000, TIMESLOT, group);
+            module.receive(header);
+            module.receive(group);
+            byte[] protectedFrame = syntheticFrame("1100010001100001101001001000000000100111100001100");
+            module.receive(new VoiceAMessage(DMRSyncPattern.BASE_STATION_VOICE, new CorrectedBinaryMessage(288),
+                null, 1200, TIMESLOT)
+            {
+                @Override public boolean isValid() { return true; }
+                @Override public List<byte[]> getAMBEFrames() { return List.of(protectedFrame); }
+            });
+            assertEquals(1, codec.mInput.size());
+            assertArrayEquals(syntheticFrame("1011010101101010110101011010101101010110101011010"), codec.mInput.getFirst());
+            assertTrue(mEvents.getLast().snapshot().isEncrypted());
+
+            // An explicit method with no configured match must stop BP and prevent fallback on repeated LC.
+            CorrectedBinaryMessage parameters = new CorrectedBinaryMessage(96);
+            parameters.load(0, 8, 0x21);
+            EncryptionParameters ep = new EncryptionParameters(parameters, 1300, TIMESLOT);
+            ep.setValid(true);
+            module.receive(new PiHeader(DMRSyncPattern.BASE_STATION_DATA, new CorrectedBinaryMessage(288),
+                null, null, 1300, TIMESLOT, ep));
+            module.receive(group);
+            module.receive(voice(1400));
+            module.receive(terminator(1500));
+            assertEquals(1, codec.mInput.size());
+
+            module.receive(encryptedVoiceHeader(1600)); // Standard FID with the same destination.
+            module.receive(voice(1700));
+            module.receive(terminator(1800));
+            assertEquals(1, codec.mInput.size());
+
+            bits.load(0, 8, 3);
+            var unit = new UnitToUnitVoiceChannelUser(bits, 1900, TIMESLOT);
+            assertEquals(LCOpcode.FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER, unit.getOpcode());
+            module.receive(unit);
+            module.receive(voice(2000));
+            module.receive(terminator(2100));
+            assertEquals(1, codec.mInput.size());
+            key.setScope("Radio 91");
+            module.receive(unit); // Late entry using valid embedded link control.
+            module.receive(voice(2200));
+            assertEquals(4, codec.mInput.size());
+            module.receive(terminator(2300));
+            module.receive(clearVoiceHeader(2400));
+            module.receive(voice(2500));
+            assertArrayEquals(voice(2500).getAMBEFrames().getFirst(), codec.mInput.get(4));
+        }
+        finally
+        {
+            module.dispose();
+        }
+    }
+
+    private static byte[] syntheticFrame(String parameters) throws Exception
+    {
+        boolean[] voice = new boolean[49];
+        for(int i = 0; i < voice.length; i++) voice[i] = parameters.charAt(i) == '1';
+        return DmrAmbeAdapter.encodeVoice49To9(voice);
+    }
+
     private static final class TestAudioCodec implements IAudioCodec
     {
+        private final List<byte[]> mInput = new ArrayList<>();
         private final boolean mMutateInput;
 
         private TestAudioCodec() { this(false); }
@@ -495,6 +595,7 @@ class DMRAudioModuleTest
         @Override
         public IAudioWithMetadata getAudioWithMetadata(byte[] frame)
         {
+            mInput.add(frame.clone());
             if(mMutateInput) Arrays.fill(frame, (byte)0x55);
             return new IAudioWithMetadata()
             {

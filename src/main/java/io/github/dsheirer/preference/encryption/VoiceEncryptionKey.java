@@ -140,7 +140,7 @@ public class VoiceEncryptionKey
     /**
      * Matches this configured key to a voice encryption context.
      *
-     * A blank scope matches any call.  A non-blank scope is matched as a case-insensitive substring against the
+     * Motorola Basic Privacy requires an exact destination. For other methods, a blank scope matches any call.  A non-blank scope is matched as a case-insensitive substring against the
      * context summary so that future protocol-specific system/talkgroup/channel values can be carried without changing
      * the persisted key format.
      */
@@ -150,6 +150,11 @@ public class VoiceEncryptionKey
             getAlgorithmId() != context.getAlgorithmId() || getKeyId() != context.getKeyId())
         {
             return false;
+        }
+
+        if(context.isMotorolaBasicPrivacy())
+        {
+            return hasScope() && getScope().equals(context.getScopeSummary());
         }
 
         if(hasScope())

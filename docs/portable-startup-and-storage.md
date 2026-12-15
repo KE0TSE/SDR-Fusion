@@ -148,9 +148,16 @@ playlist, start VCE in a new folder.
 On **Web Server**, **Change Password** requires the current password; **Reset Password** provides explicit local
 account recovery. **Use HTTPS** can be changed locally and remains required for **Other devices**.
 
-Voice decryption is included for P25 Phase 1 and Phase 2 (DES-OFB, AES-256 and ADP), DMR (RC4, AES-128 and AES-256),
-and NXDN (scrambler, DES-OFB and AES-256-OFB). Add and manage known keys in **Admin → Encryption keys**.
-Keys are saved without encryption alongside your other settings.
+Voice decryption is included for P25 Phase 1 and Phase 2 (DES-OFB, AES-256 and ADP), DMR (Motorola Basic Privacy,
+RC4, AES-128 and AES-256), and NXDN (scrambler, DES-OFB and AES-256-OFB). Add and manage known keys in
+**Admin → Encryption keys**. Keys are saved without encryption alongside your other settings.
+
+For authorized DMR voice, select **Motorola Basic Privacy** and enter the radio’s Basic Privacy number (1–255).
+Choose **Talkgroup** for group calls or **Radio** for private calls, then enter the exact destination ID.
+A destination matches across systems and timeslots. You can enable only one number for each destination type and ID.
+The receiver requires valid Motorola voice signaling and gives explicit encryption parameters priority.
+The privacy indicator alone cannot identify the method or confirm the number. A wrong setting can produce garbled
+audio. Calls retain their protected status even when you can hear them.
 
 JMBE setup remains local to the desktop application. The desktop statistics panel provides maintenance actions;
 collection and retention choices are in the web interface. The Managed recording folder is shown in Recording

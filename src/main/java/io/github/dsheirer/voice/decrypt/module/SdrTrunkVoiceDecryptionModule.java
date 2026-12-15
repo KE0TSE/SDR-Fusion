@@ -51,6 +51,7 @@ public class SdrTrunkVoiceDecryptionModule implements VoiceDecryptionModule
         return List.of(VoiceEncryptionAlgorithm.APCO25_DES_OFB, VoiceEncryptionAlgorithm.APCO25_AES_256,
             VoiceEncryptionAlgorithm.APCO25_ADP, VoiceEncryptionAlgorithm.DMR_DMRA_RC4,
             VoiceEncryptionAlgorithm.DMR_DMRA_AES_128, VoiceEncryptionAlgorithm.DMR_DMRA_AES_256,
+            VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY,
             VoiceEncryptionAlgorithm.NXDN_SCRAMBLER, VoiceEncryptionAlgorithm.NXDN_DES_OFB,
             VoiceEncryptionAlgorithm.NXDN_AES_256_OFB);
     }

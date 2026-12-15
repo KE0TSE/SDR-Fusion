@@ -22,6 +22,9 @@ package io.github.dsheirer.audio.codec.mbe.decrypt;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.identifier.IdentifierCollection;
 import io.github.dsheirer.identifier.encryption.EncryptionKeyIdentifier;
+import io.github.dsheirer.identifier.radio.RadioIdentifier;
+import io.github.dsheirer.identifier.talkgroup.TalkgroupIdentifier;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionAlgorithm;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
 import java.util.stream.Collectors;
 
@@ -109,11 +112,28 @@ public class VoiceEncryptionContext
             encryptionKeyIdentifier.getValue().getKey(), messageIndicator, timeslot, identifiers);
     }
 
+    public boolean isMotorolaBasicPrivacy()
+    {
+        return mProtocol == VoiceEncryptionProtocol.DMR &&
+            mAlgorithmId == VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue();
+    }
+
     private String createScopeSummary(IdentifierCollection identifiers)
     {
         if(identifiers == null || identifiers.isEmpty())
         {
             return "";
+        }
+
+        if(isMotorolaBasicPrivacy())
+        {
+            // Never allow partial matches, source radios or unrelated call identifiers to select a BP number.
+            return switch(identifiers.getToIdentifier())
+            {
+                case TalkgroupIdentifier group -> "Talkgroup " + group.getValue();
+                case RadioIdentifier radio -> "Radio " + radio.getValue();
+                case null, default -> "";
+            };
         }
 
         return identifiers.getIdentifiers().stream().map(Identifier::toString).collect(Collectors.joining(" "));

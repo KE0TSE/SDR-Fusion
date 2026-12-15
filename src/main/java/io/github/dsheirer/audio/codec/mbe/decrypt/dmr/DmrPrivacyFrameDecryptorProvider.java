@@ -35,13 +35,21 @@ public class DmrPrivacyFrameDecryptorProvider implements VoiceFrameDecryptorProv
     public boolean supports(VoiceEncryptionContext context)
     {
         return context != null && context.getProtocol() == VoiceEncryptionProtocol.DMR &&
-            DmrPrivacyAlgorithm.fromAlgorithmId(context.getAlgorithmId()).isPresent();
+            (context.isMotorolaBasicPrivacy() || DmrPrivacyAlgorithm.fromAlgorithmId(context.getAlgorithmId()).isPresent());
     }
 
     @Override
     public VoiceFrameDecryptor create(VoiceEncryptionContext context, VoiceEncryptionKey key)
         throws VoiceFrameDecryptionException
     {
+        if(context.isMotorolaBasicPrivacy())
+        {
+            if(key == null || !key.matches(context))
+            {
+                throw new VoiceFrameDecryptionException("Missing matching Motorola Basic Privacy configuration");
+            }
+            return new MotorolaBasicPrivacy(key.getKeyHex());
+        }
         DmrPrivacyAlgorithm algorithm = DmrPrivacyAlgorithm.fromAlgorithmId(context.getAlgorithmId())
             .orElseThrow(() -> new VoiceFrameDecryptionException("Unsupported DMR privacy algorithm"));
         return new DmrPrivacyFrameDecryptor(context, key, algorithm);

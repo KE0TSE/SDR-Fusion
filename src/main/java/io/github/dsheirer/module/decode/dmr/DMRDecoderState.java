@@ -1839,7 +1839,7 @@ public class DMRDecoderState extends TimeslotDecoderState
                     }
                 }
                 break;
-            case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
+            case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER, FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
                 if(message instanceof UnitToUnitVoiceChannelUser uuvcu)
                 {
 
@@ -1887,6 +1887,7 @@ public class DMRDecoderState extends TimeslotDecoderState
         boolean voice = switch(message.getOpcode())
         {
             case FULL_STANDARD_GROUP_VOICE_CHANNEL_USER, FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER,
+                FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER,
                 FULL_HYTERA_GROUP_VOICE_CHANNEL_USER, FULL_HYTERA_UNIT_TO_UNIT_VOICE_CHANNEL_USER,
                 FULL_MOTOROLA_GROUP_VOICE_CHANNEL_USER, FULL_CAPACITY_PLUS_WIDE_AREA_VOICE_CHANNEL_USER,
                 FULL_CAPACITY_MAX_GROUP_VOICE_CHANNEL_USER, FULL_CAPACITY_PLUS_ENCRYPTED_VOICE_CHANNEL_USER -> true;

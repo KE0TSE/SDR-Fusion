@@ -12,6 +12,9 @@ import io.github.dsheirer.database.SdrTrunkDatabaseStartup;
 import io.github.dsheirer.database.settings.ApplicationSettingsStore;
 import io.github.dsheirer.database.settings.EncryptionKeySchema;
 import io.github.dsheirer.preference.encryption.EncryptionKeyPreference;
+import io.github.dsheirer.identifier.IdentifierCollection;
+import io.github.dsheirer.module.decode.dmr.identifier.DMRTalkgroup;
+import io.github.dsheirer.preference.encryption.VoiceEncryptionAlgorithm;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionKey;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
 import io.github.dsheirer.web.auth.WebAccessService;
@@ -95,25 +98,29 @@ class EncryptionKeysHttpControllerTest
             int keyId = 0;
             for(JsonNode protocol: document.path("protocols"))
             {
-                assertEquals(3, protocol.path("algorithms").size());
+                String protocolId = protocol.path("id").textValue();
+                assertEquals(protocolId.equals("DMR") ? 4 : 3, protocol.path("algorithms").size());
                 for(JsonNode algorithm: protocol.path("algorithms"))
                 {
                     algorithms++;
-                    String protocolId = protocol.path("id").textValue();
                     int algorithmId = algorithm.path("id").intValue();
                     int minimum = algorithm.path("minimum_key_bytes").intValue();
                     String hex = "01".repeat(minimum);
-                    ObjectNode input = key(protocolId, algorithmId, keyId++, hex);
+                    boolean bp = protocolId.equals("DMR") &&
+                        algorithmId == VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue();
+                    ObjectNode input = key(protocolId, algorithmId, bp ? 0 : keyId++, hex);
+                    if(bp) input.put("scope", "Talkgroup 91");
                     response = fixture.mutate("POST", "", input, response);
                     assertEquals(201, response.statusCode());
                     VoiceEncryptionProtocol namespace = VoiceEncryptionProtocol.valueOf(protocolId);
                     assertEquals(hex, fixture.resolver.resolve(new VoiceEncryptionContext(namespace, algorithmId,
-                        keyId - 1, null, 0, null)).orElseThrow().getKeyHex());
+                        input.path("key_id").intValue(), null, 0,
+                        bp ? new IdentifierCollection(List.of(DMRTalkgroup.create(91))) : null)).orElseThrow().getKeyHex());
                 }
             }
-            assertEquals(9, algorithms);
+            assertEquals(10, algorithms);
             var reopened = new EncryptionKeyPreference(ignored -> {}, new ApplicationSettingsStore(fixture.database));
-            assertEquals(9, reopened.getKeys().size());
+            assertEquals(10, reopened.getKeys().size());
             assertEquals(JSON.readTree(response.body()).path("revision").textValue(), reopened.snapshot().revision());
             String stored = new ApplicationSettingsStore(fixture.database).loadJson(EncryptionKeySchema.KEY,
                 EncryptionKeySchema.MAXIMUM_BYTES).orElseThrow();
@@ -130,8 +137,30 @@ class EncryptionKeysHttpControllerTest
             assertTrue(fixture.preference.getKeys().stream().anyMatch(saved -> !saved.isEnabled()));
             response = fixture.mutate("DELETE", suffix, null, response);
             assertEquals(200, response.statusCode());
-            assertEquals(8, JSON.readTree(response.body()).path("keys").size());
+            assertEquals(9, JSON.readTree(response.body()).path("keys").size());
             assertEquals(404, fixture.mutate("DELETE", suffix, null, response).statusCode());
+        }
+    }
+
+    @Test
+    void basicPrivacyRequiresAnExactDestinationAndNonzeroNumber() throws Exception
+    {
+        try(Fixture fixture = new Fixture(directory))
+        {
+            var initial = fixture.get();
+            ObjectNode bp = key("DMR", VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue(), 0, "FF")
+                .put("scope", "Radio 16777215");
+            for(ObjectNode bad: List.of(bp.deepCopy().putNull("scope"), bp.deepCopy().put("scope", "91"),
+                bp.deepCopy().put("scope", "Talkgroup 0"), bp.deepCopy().put("scope", "Radio 16777216"),
+                bp.deepCopy().put("key_id", 2), bp.deepCopy().put("key_hex", "00"),
+                bp.deepCopy().put("key_hex", "0102")))
+            {
+                assertEquals(422, fixture.mutate("POST", "", bad, initial).statusCode());
+            }
+            var saved = fixture.mutate("POST", "", bp, initial);
+            assertEquals(201, saved.statusCode());
+            assertEquals(422, fixture.mutate("POST", "", bp.deepCopy().put("key_hex", "01"), saved).statusCode());
+            assertEquals(201, fixture.mutate("POST", "", bp.deepCopy().put("enabled", false), saved).statusCode());
         }
     }
 

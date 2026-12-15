@@ -17,6 +17,8 @@ import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceFrameDecryptorFactory;
 import io.github.dsheirer.audio.codec.mbe.decrypt.dmr.DmrPrivacyFrameDecryptorProvider;
 import io.github.dsheirer.audio.codec.mbe.decrypt.nxdn.NxdnVoiceFrameDecryptorProvider;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionAlgorithm;
+import io.github.dsheirer.identifier.IdentifierCollection;
+import io.github.dsheirer.module.decode.dmr.identifier.DMRTalkgroup;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionKey;
 import io.github.dsheirer.preference.encryption.VoiceEncryptionProtocol;
 import java.util.List;
@@ -38,6 +40,7 @@ class SdrTrunkVoiceDecryptionModuleTest
         assertEquals(List.of(VoiceEncryptionAlgorithm.APCO25_DES_OFB, VoiceEncryptionAlgorithm.APCO25_AES_256,
             VoiceEncryptionAlgorithm.APCO25_ADP, VoiceEncryptionAlgorithm.DMR_DMRA_RC4,
             VoiceEncryptionAlgorithm.DMR_DMRA_AES_128, VoiceEncryptionAlgorithm.DMR_DMRA_AES_256,
+            VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY,
             VoiceEncryptionAlgorithm.NXDN_SCRAMBLER, VoiceEncryptionAlgorithm.NXDN_DES_OFB,
             VoiceEncryptionAlgorithm.NXDN_AES_256_OFB), List.copyOf(module.getSupportedAlgorithms()));
     }
@@ -50,7 +53,9 @@ class SdrTrunkVoiceDecryptionModuleTest
             VoiceEncryptionKey key = new VoiceEncryptionKey();
             key.setProtocol(algorithm.getProtocol());
             key.setAlgorithmId(algorithm.getValue());
-            key.setKeyId(1);
+            boolean bp = algorithm == VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY;
+            key.setKeyId(bp ? 0 : 1);
+            if(bp) key.setScope("Talkgroup 91");
             key.setKeyHex("01".repeat(algorithm.getExpectedKeyBytes()));
             String indicator = switch(algorithm.getProtocol())
             {
@@ -63,7 +68,8 @@ class SdrTrunkVoiceDecryptionModuleTest
             for(int timeslot: timeslots)
             {
                 VoiceEncryptionContext context = new VoiceEncryptionContext(algorithm.getProtocol(),
-                    algorithm.getValue(), 1, indicator, timeslot, null);
+                    algorithm.getValue(), key.getKeyId(), bp ? null : indicator, timeslot,
+                    bp ? new IdentifierCollection(List.of(DMRTalkgroup.create(91))) : null);
                 var decryptor = factory.create(context, key);
                 assertTrue(decryptor.isPresent(), () -> algorithm + " timeslot " + timeslot);
                 assertTrue(decryptor.orElseThrow().isImplemented());

@@ -388,7 +388,7 @@ public class DMRCallSequenceRecorder extends MBECallSequenceRecorder
                             }
                         }
                         break;
-                    case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
+                    case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER, FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
                         if(message instanceof UnitToUnitVoiceChannelUser uuvcu)
                         {
                             if(mCallSequence == null)

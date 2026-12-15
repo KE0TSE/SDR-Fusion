@@ -82,8 +82,11 @@ export function parseEncryptionKeyId(value) {
   return integer(number, 65535) ? number : NaN;
 }
 
-const keyName = key => key.label?.trim() || `${key.protocol} key ${key.key_id}`;
-const algorithmLabel = algorithm => `${algorithm.label} (0x${algorithm.id.toString(16).toUpperCase().padStart(2, '0')})`;
+const isBasicPrivacy = (protocol, id) => protocol === 'DMR' && id === 0xFE;
+const basicPrivacyKey = key => isBasicPrivacy(key.protocol, key.algorithm_id);
+const keyName = key => key.label?.trim() || (basicPrivacyKey(key) ? key.scope : null) || `${key.protocol} key ${key.key_id}`;
+const algorithmLabel = (protocol, algorithm) => isBasicPrivacy(protocol, algorithm.id) ? algorithm.label :
+  `${algorithm.label} (0x${algorithm.id.toString(16).toUpperCase().padStart(2, '0')})`;
 const keyValue = key => Object.fromEntries(KEY_FIELDS.map(field => [field, key[field]]));
 const sameKey = (left, right) => Boolean(left && right) && JSON.stringify(keyValue(left)) === JSON.stringify(keyValue(right));
 
@@ -132,10 +135,10 @@ export function createEncryptionKeysWorkspace({ node, section, sectionActionHost
     results.replaceChildren(table(page.rows, [
       { id: 'label', label: 'Label', render: keyName },
       { id: 'protocol', label: 'Protocol', render: key => protocolFor(key.protocol)?.label || key.protocol },
-      { id: 'algorithm', label: 'Algorithm', render: key => algorithmFor(key) ? algorithmLabel(algorithmFor(key)) :
+      { id: 'algorithm', label: 'Algorithm', render: key => algorithmFor(key) ? algorithmLabel(key.protocol, algorithmFor(key)) :
         `Algorithm 0x${key.algorithm_id.toString(16).toUpperCase().padStart(2, '0')}` },
-      { id: 'key-id', label: 'Key ID', render: key => `${key.key_id} (0x${key.key_id.toString(16).toUpperCase()})` },
-      { id: 'material', label: 'Key', render: key => key.key_hex ? `${key.key_hex.length / 2} bytes` : 'Not configured' },
+      { id: 'key-id', label: 'Key ID', render: key => basicPrivacyKey(key) ? '—' : `${key.key_id} (0x${key.key_id.toString(16).toUpperCase()})` },
+      { id: 'material', label: 'Key', render: key => basicPrivacyKey(key) && key.key_hex ? 'Configured' : key.key_hex ? `${key.key_hex.length / 2} bytes` : 'Not configured' },
       { id: 'scope', label: 'Scope', render: key => key.scope?.trim() || 'All matching calls' },
       { id: 'enabled', label: 'State', render: key => uiStatus(key.enabled ? 'Enabled' : 'Disabled', 'neutral') },
       { id: 'actions', label: 'Actions', alwaysVisible: true, resizable: false, render: key => {
@@ -202,26 +205,46 @@ export function createEncryptionKeysWorkspace({ node, section, sectionActionHost
     const keyId = node('input', 'ui-input'); keyId.type = 'text'; keyId.maxLength = 10;
     keyId.required = true; keyId.value = String(initial.key_id);
     const keyHex = node('input', 'ui-input mono'); keyHex.type = 'text'; keyHex.required = true; keyHex.maxLength = 4096;
-    keyHex.autocomplete = 'off'; keyHex.spellcheck = false; keyHex.value = initial.key_hex || '';
+    keyHex.autocomplete = 'off'; keyHex.spellcheck = false; keyHex.value = basicPrivacyKey(initial) ? '' : initial.key_hex || '';
     const keyHelp = node('p', 'ui-field-detail'); keyHelp.id = 'encryption-key-length-help'; keyHex.setAttribute('aria-describedby', keyHelp.id);
-    const scope = node('input', 'ui-input'); scope.type = 'text'; scope.maxLength = 4096; scope.value = initial.scope || '';
+    const scope = node('input', 'ui-input'); scope.type = 'text'; scope.maxLength = 4096; scope.value = basicPrivacyKey(initial) ? '' : initial.scope || '';
+    const bpNumber = node('input', 'ui-input');
+    const destinationId = node('input', 'ui-input');
+    for (const [input, max] of [[bpNumber, 255], [destinationId, 16777215]]) {
+      input.type = 'number'; input.inputMode = 'numeric'; input.min = '1'; input.max = String(max); input.required = true;
+    }
+    const destination = node('select', 'ui-select');
+    for (const type of ['Talkgroup', 'Radio']) destination.append(node('option', '', type));
+    if (basicPrivacyKey(initial)) {
+      const [type, id] = (initial.scope || '').split(' ');
+      destination.value = type; destinationId.value = id || '';
+      bpNumber.value = initial.key_hex ? String(parseInt(initial.key_hex, 16)) : '';
+    }
+    const usingBP = () => isBasicPrivacy(protocol.value, Number(algorithm.value));
     const message = node('div', 'admin-form-message');
     const cancel = node('button', 'ui-button ui-button-secondary', 'Cancel'); cancel.type = 'button';
     const reloadSaved = node('button', 'ui-button ui-button-secondary', 'Reload saved keys'); reloadSaved.type = 'button';
     reloadSaved.hidden = true;
     const save = node('button', 'ui-button ui-button-primary', 'Save'); save.type = 'submit'; save.disabled = true;
     const readDraft = () => ({ label: label.value || null, enabled: enabled.checked, protocol: protocol.value,
-      algorithm_id: Number(algorithm.value), key_id: parseEncryptionKeyId(keyId.value),
-      key_hex: normalizeEncryptionKeyHex(keyHex.value), scope: scope.value || null });
+      algorithm_id: Number(algorithm.value), key_id: usingBP() ? 0 : parseEncryptionKeyId(keyId.value),
+      key_hex: usingBP() ? Number(bpNumber.value).toString(16).toUpperCase().padStart(2, '0') :
+        normalizeEncryptionKeyHex(keyHex.value),
+      scope: usingBP() ? `${destination.value} ${Number(destinationId.value)}` : scope.value || null });
     const normalizedInitial = { ...initial, label: initial.label || null, scope: initial.scope || null };
     let baseline = JSON.stringify(normalizedInitial); let needsReload = false;
     let uncertainCreate = false; let previousIds = new Set(); let recoveredDraft = null;
     const canSave = () => !needsReload && (!recoveredDraft || recoveredDraft !== JSON.stringify(readDraft()));
     const keyField = formField('Key (hex)', keyHex); keyField.append(keyHelp);
+    const ordinaryFields = [formField('Key ID', keyId, 'Enter decimal or 0x hexadecimal.'), keyField,
+      formField('Scope', scope, 'Optional. Enter part of a call identifier to limit where this key is used.')];
+    const bpFields = [formField('Basic Privacy number', bpNumber, 'Enter the number from 1 to 255 set on the radio.'),
+      formField('Destination', uiSelectFrame(destination)),
+      formField('Destination ID', destinationId,
+        'Matches this exact ID across systems. Enable only one Basic Privacy number per destination.')];
     form.append(enabledField, formField('Label', label), formField('Protocol', uiSelectFrame(protocol)),
-      formField('Algorithm', uiSelectFrame(algorithm)), formField('Key ID', keyId, 'Enter decimal or 0x hexadecimal.'), keyField,
-      formField('Scope', scope, 'Optional. Enter part of a call identifier to limit where this key is used.'),
-      message, modalFooter(reloadSaved, cancel, save));
+      formField('Algorithm', uiSelectFrame(algorithm)), ...ordinaryFields, ...bpFields, message,
+      modalFooter(reloadSaved, cancel, save));
     let modal;
     modal = openReadOnlyModal(existing ? 'Edit encryption key' : 'Add encryption key', form, {
       id: 'encryption-key-editor', className: 'admin-modal', returnFocusSelector: '#encryption-key-add',
@@ -235,7 +258,7 @@ export function createEncryptionKeysWorkspace({ node, section, sectionActionHost
     const reloadWorkflow = createActionWorkflow({ surface: form, feedback: message, modal });
     const syncAlgorithms = (selected = null) => {
       const choices = protocolFor(protocol.value)?.algorithms || [];
-      algorithm.replaceChildren(...choices.map(item => { const option = node('option', '', algorithmLabel(item)); option.value = String(item.id); return option; }));
+      algorithm.replaceChildren(...choices.map(item => { const option = node('option', '', algorithmLabel(protocol.value, item)); option.value = String(item.id); return option; }));
       if (selected !== null && !choices.some(item => item.id === selected)) {
         const unavailable = node('option', '', `Algorithm 0x${selected.toString(16).toUpperCase().padStart(2, '0')} (unavailable)`);
         unavailable.value = String(selected); algorithm.append(unavailable);
@@ -245,8 +268,14 @@ export function createEncryptionKeysWorkspace({ node, section, sectionActionHost
     };
     const validateKey = () => {
       const choice = protocolFor(protocol.value)?.algorithms.find(item => item.id === Number(algorithm.value));
-      const minimum = choice?.minimum_key_bytes; const maximum = choice?.maximum_key_bytes;
       algorithm.setCustomValidity(choice ? '' : 'Choose a supported algorithm.');
+      const bp = usingBP();
+      for (const field of ordinaryFields) field.hidden = bp;
+      for (const field of bpFields) field.hidden = !bp;
+      for (const input of [keyId, keyHex, scope]) input.disabled = bp;
+      for (const input of [bpNumber, destination, destinationId]) input.disabled = !bp;
+      if (bp) return;
+      const minimum = choice?.minimum_key_bytes; const maximum = choice?.maximum_key_bytes;
       keyHelp.textContent = choice ? (minimum === maximum ? `Enter ${maximum} bytes (${maximum * 2} hexadecimal digits).` :
         `Enter ${minimum}–${maximum} bytes (${minimum * 2}–${maximum * 2} hexadecimal digits).`) : 'Choose a supported algorithm.';
       const value = normalizeEncryptionKeyHex(keyHex.value);

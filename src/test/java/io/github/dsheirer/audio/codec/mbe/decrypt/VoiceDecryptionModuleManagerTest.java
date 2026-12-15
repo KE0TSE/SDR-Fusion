@@ -33,7 +33,8 @@ class VoiceDecryptionModuleManagerTest
                 VoiceEncryptionAlgorithm.APCO25_AES_256, VoiceEncryptionAlgorithm.APCO25_ADP),
                 EnumSet.copyOf(manager.getSupportedAlgorithms(VoiceEncryptionProtocol.APCO25)));
             assertEquals(EnumSet.of(VoiceEncryptionAlgorithm.DMR_DMRA_RC4,
-                VoiceEncryptionAlgorithm.DMR_DMRA_AES_128, VoiceEncryptionAlgorithm.DMR_DMRA_AES_256),
+                VoiceEncryptionAlgorithm.DMR_DMRA_AES_128, VoiceEncryptionAlgorithm.DMR_DMRA_AES_256,
+                VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY),
                 EnumSet.copyOf(manager.getSupportedAlgorithms(VoiceEncryptionProtocol.DMR)));
             assertEquals(EnumSet.of(VoiceEncryptionAlgorithm.NXDN_SCRAMBLER,
                 VoiceEncryptionAlgorithm.NXDN_DES_OFB, VoiceEncryptionAlgorithm.NXDN_AES_256_OFB),
@@ -51,6 +52,6 @@ class VoiceDecryptionModuleManagerTest
             .map(ServiceLoader.Provider::get).toList();
         assertEquals(1, modules.size());
         assertEquals(3, modules.getFirst().getProviders().size());
-        assertEquals(9, modules.getFirst().getSupportedAlgorithms().size());
+        assertEquals(10, modules.getFirst().getSupportedAlgorithms().size());
     }
 }

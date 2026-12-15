@@ -120,7 +120,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(dialog.getByRole('textbox', { name: /^Key \(hex\)/ })).toHaveAttribute('type', 'text');
     for (const protocol of protocols) {
       await dialog.getByRole('combobox', { name: 'Protocol', exact: true }).selectOption(protocol.id);
-      await expect(dialog.getByRole('combobox', { name: 'Algorithm', exact: true }).locator('option')).toHaveCount(3);
+      await expect(dialog.getByRole('combobox', { name: 'Algorithm', exact: true }).locator('option')).toHaveCount(protocol.id === 'DMR' ? 4 : 3);
     }
     for (const hue of [null, 35, 285]) {
       await page.evaluate(async value => (await import('/assets/core/theme.js?v=2')).applyThemeHue(value), hue);
@@ -277,3 +277,43 @@ test('encryption keys workflow confirms an uncertain committed addition without 
   await expect(page.getByRole('alertdialog', { name: 'Discard unsaved changes', exact: true })).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
+
+for (const width of [1280, 390]) {
+  test(`Motorola Basic Privacy uses an exact destination and decimal number at ${width}px`, async ({ page }) => {
+    const { state, pageErrors } = await openKeys(page, { width, count: 2 });
+    await workspace(page).getByRole('button', { name: 'Add key', exact: true }).click();
+    const dialog = editor(page);
+    await dialog.getByRole('textbox', { name: 'Label', exact: true }).fill('Transit operations');
+    await dialog.getByRole('combobox', { name: 'Protocol', exact: true }).selectOption('DMR');
+    const algorithm = dialog.getByRole('combobox', { name: 'Algorithm', exact: true });
+    await algorithm.selectOption({ label: 'Motorola Basic Privacy' });
+    await expect(dialog.getByRole('textbox', { name: /^Key ID/ })).toHaveCount(0);
+    const number = dialog.getByRole('spinbutton', { name: /^Basic Privacy number/ });
+    const id = dialog.getByRole('spinbutton', { name: /^Destination ID/ });
+    await number.fill('0'); await id.fill('91');
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    await save.click(); expect(state.writes).toHaveLength(0);
+    await number.fill('37'); await id.fill('16777216');
+    await save.click(); expect(state.writes).toHaveLength(0);
+    await id.fill('91');
+    await algorithm.selectOption('33');
+    await expect(number).toBeHidden();
+    await expect(dialog.getByRole('textbox', { name: /^Key \(hex\)/ })).toHaveValue('');
+    await algorithm.selectOption({ label: 'Motorola Basic Privacy' });
+    await expect(number).toHaveValue('37');
+    await auditEditor(page, `motorola-bp-${width}`);
+    await expectNoHorizontalOverflow(page);
+    await save.click(); await expect(dialog).toHaveCount(0);
+    expect(state.writes[0].body).toMatchObject({ protocol: 'DMR', algorithm_id: 254, key_id: 0,
+      key_hex: '25', scope: 'Talkgroup 91' });
+    await workspace(page).getByRole('button', { name: 'Edit key Transit operations', exact: true }).click();
+    const edit = editor(page, true);
+    await expect(edit.getByRole('spinbutton', { name: /^Basic Privacy number/ })).toHaveValue('37');
+    await expect(edit.getByRole('spinbutton', { name: /^Destination ID/ })).toHaveValue('91');
+    await edit.getByRole('combobox', { name: 'Destination', exact: true }).selectOption('Radio');
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(edit).toHaveCount(0);
+    expect(state.writes[1].body.scope).toBe('Radio 91');
+    expect(pageErrors).toEqual([]);
+  });
+}

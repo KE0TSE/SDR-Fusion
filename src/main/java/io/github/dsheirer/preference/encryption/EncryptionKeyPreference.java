@@ -21,6 +21,7 @@ package io.github.dsheirer.preference.encryption;
 
 import io.github.dsheirer.database.SdrTrunkDatabasePath;
 import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionContext;
+import io.github.dsheirer.audio.codec.mbe.decrypt.VoiceEncryptionKeyResolver;
 import io.github.dsheirer.database.settings.ApplicationSettingsStore;
 import io.github.dsheirer.database.settings.EncryptionKeySchema;
 import io.github.dsheirer.preference.Preference;
@@ -85,11 +86,7 @@ public class EncryptionKeyPreference extends Preference
 
     public Optional<VoiceEncryptionKey> resolve(VoiceEncryptionContext context)
     {
-        for(VoiceEncryptionKey key: mKeys)
-        {
-            if(key.matches(context)) return Optional.of(key.copy());
-        }
-        return Optional.empty();
+        return VoiceEncryptionKeyResolver.resolve(mKeys, context).map(VoiceEncryptionKey::copy);
     }
 
     /** Administration snapshot; receiver callbacks continue to use the lock-free lookup methods above. */
@@ -115,6 +112,7 @@ public class EncryptionKeyPreference extends Preference
             throw new IllegalArgumentException("The key list is full. Remove a key before adding another.");
         if(mKeys.stream().anyMatch(existing -> existing.getId().equals(key.getId())))
             throw new IllegalArgumentException("A key with that ID already exists. Reload and try again.");
+        checkBasicPrivacyDestination(key);
         addKey(key);
         return new UpdateResult(UpdateStatus.UPDATED, snapshot());
     }
@@ -125,8 +123,22 @@ public class EncryptionKeyPreference extends Preference
         if(!current.revision().equals(expectedRevision)) return new UpdateResult(UpdateStatus.CONFLICT, current);
         if(mKeys.stream().noneMatch(existing -> existing.getId().equals(key.getId())))
             return new UpdateResult(UpdateStatus.NOT_FOUND, current);
+        checkBasicPrivacyDestination(key);
         updateKey(key);
         return new UpdateResult(UpdateStatus.UPDATED, snapshot());
+    }
+
+    private void checkBasicPrivacyDestination(VoiceEncryptionKey key)
+    {
+        if(key.isEnabled() && key.getProtocol() == VoiceEncryptionProtocol.DMR &&
+            key.getAlgorithmId() == VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue() &&
+            mKeys.stream().anyMatch(saved -> saved.isEnabled() && !saved.getId().equals(key.getId()) &&
+                saved.getProtocol() == key.getProtocol() && saved.getAlgorithmId() == key.getAlgorithmId() &&
+                java.util.Objects.equals(saved.getScope(), key.getScope())))
+        {
+            throw new IllegalArgumentException("This destination already has an enabled Basic Privacy number. " +
+                "Edit or disable that entry first.");
+        }
     }
 
     public synchronized UpdateResult remove(String expectedRevision, String id)

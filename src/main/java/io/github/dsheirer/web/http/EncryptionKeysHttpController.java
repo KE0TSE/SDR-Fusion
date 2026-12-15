@@ -151,6 +151,14 @@ public final class EncryptionKeysHttpController
         if(algorithm == VoiceEncryptionAlgorithm.APCO25_ADP ? bytes > expected : bytes != expected)
             throw new IllegalArgumentException(algorithm == VoiceEncryptionAlgorithm.APCO25_ADP ?
                 "ADP keys must contain 1 to 5 bytes." : "This algorithm requires a " + expected + "-byte key.");
+        if(algorithm == VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY)
+        {
+            if(keyId != 0 || keyHex.equals("00"))
+                throw new IllegalArgumentException("Enter a Basic Privacy number from 1 to 255 with no separate key ID.");
+            if(scope == null || !scope.matches("(Talkgroup|Radio) [1-9][0-9]{0,7}") ||
+                Integer.parseInt(scope.substring(scope.indexOf(' ') + 1)) > 0xFFFFFF)
+                throw new IllegalArgumentException("Choose a talkgroup or destination radio ID from 1 to 16777215.");
+        }
         VoiceEncryptionKey key = new VoiceEncryptionKey(id);
         key.setLabel(label);
         key.setEnabled(enabled.booleanValue());

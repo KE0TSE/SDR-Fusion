@@ -154,7 +154,7 @@ public class LCMessageFactory
             case FULL_STANDARD_GROUP_VOICE_CHANNEL_USER:
                 flc = new GroupVoiceChannelUser(message, timestamp, timeslot);
                 break;
-            case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
+            case FULL_STANDARD_UNIT_TO_UNIT_VOICE_CHANNEL_USER, FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
                 flc = new UnitToUnitVoiceChannelUser(message, timestamp, timeslot);
                 break;
             case FULL_STANDARD_GPS_INFO:

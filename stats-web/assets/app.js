@@ -32411,7 +32411,7 @@ async function renderStreaming() {
 }
 
 async function renderAdminEncryptionKeys(renderContext) {
-  const { createEncryptionKeysWorkspace } = await import('./features/encryption-keys.js?v=2');
+  const { createEncryptionKeysWorkspace } = await import('./features/encryption-keys.js?v=3');
   if (!renderIsCurrent(renderContext)) return;
   const { table, jsonDocumentFetch, registerConnection } = administrationRequestDependencies(renderContext);
   const workspace = createEncryptionKeysWorkspace({ node, section, sectionActionHost, formField, uiSelectFrame,

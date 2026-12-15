@@ -97,6 +97,8 @@ class VoiceEncryptionDisplayTest
     {
         assertEquals("ENC", VoiceEncryptionDisplay.format(Protocol.DMR, null, null));
         assertEquals("ALG:FE", VoiceEncryptionDisplay.compactAlgorithm(Protocol.DMR, 0xFE));
+        assertEquals("ALG:FE", VoiceEncryptionDisplay.fullAlgorithm(Protocol.DMR,
+            VoiceEncryptionAlgorithm.DMR_MOTOROLA_BASIC_PRIVACY.getValue()));
         assertEquals("ALG:FE K:7", VoiceEncryptionDisplay.format(Protocol.DMR, 0xFE, 0x07));
         assertEquals("ALG:01", VoiceEncryptionDisplay.compactAlgorithm(Protocol.UNKNOWN, 0x01));
 
