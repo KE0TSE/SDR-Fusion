@@ -5,7 +5,10 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.ResultSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Assertions;
 
 /** Populated current fixture selected by the catalog, leaving every historical factory frozen. */
 public final class CurrentFormatTestDatabase
@@ -324,6 +327,35 @@ public final class CurrentFormatTestDatabase
                 org.junit.jupiter.api.Assertions.assertEquals("ok", rows.getString(1), role);
             }
         }
+    }
+
+    /** For frozen fixtures missing these settings, compare only after verifying each newly added row. */
+    static Set<String> verifiedAddedSettings(Connection connection, int sourceVersion) throws SQLException
+    {
+        int targetVersion = DatabaseFormatCatalog.inspect(connection).version();
+        var defaults = new LinkedHashMap<String,String>();
+        if(sourceVersion < 64 && targetVersion >= 64) defaults.put("receiver.nicknames", "{}");
+        if(sourceVersion < 76 && targetVersion >= 76) defaults.put("voice.encryption_keys", "[]");
+        if(sourceVersion < 82 && targetVersion >= 82)
+            defaults.put("tuner.settings", "{\"disabledTuners\":[],\"tunerConfigurations\":[],\"identityBindings\":[]}");
+
+        try(var query = connection.prepareStatement(
+            "SELECT settings_json,updated_at_ms,typeof(updated_at_ms) FROM application_settings WHERE key=?"))
+        {
+            for(var setting: defaults.entrySet())
+            {
+                query.setString(1, setting.getKey());
+                try(var row = query.executeQuery())
+                {
+                    Assertions.assertTrue(row.next(), setting.getKey());
+                    Assertions.assertEquals(setting.getValue(), row.getString(1), setting.getKey());
+                    Assertions.assertTrue(row.getLong(2) > 0, setting.getKey());
+                    Assertions.assertEquals("integer", row.getString(3), setting.getKey());
+                    Assertions.assertFalse(row.next(), setting.getKey());
+                }
+            }
+        }
+        return defaults.keySet();
     }
 
     /** A later opt-in field is checked for its declared default before comparing every original channel value. */

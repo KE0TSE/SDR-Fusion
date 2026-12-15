@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -315,33 +316,16 @@ class Format55To56DatabaseMigrationTest
     private static Map<String,List<String>> contents(Connection connection, boolean applyRetirement,
                                                     boolean splitProjection) throws Exception
     {
-        return contents(connection, applyRetirement, splitProjection, false);
+        return contents(connection, applyRetirement, splitProjection, Set.of());
     }
 
     private static Map<String,List<String>> currentContents(Connection connection) throws Exception
     {
-        // New bounded defaults are checked separately from existing settings whose exact values must survive.
-        try(var sql = connection.createStatement(); var row = sql.executeQuery(
-            "SELECT settings_json,updated_at_ms FROM application_settings WHERE key='receiver.nicknames'"))
-        {
-            assertTrue(row.next());
-            assertEquals("{}", row.getString(1));
-            assertTrue(row.getLong(2) > 0);
-            assertFalse(row.next());
-        }
-        try(var sql = connection.createStatement(); var row = sql.executeQuery(
-            "SELECT settings_json,updated_at_ms FROM application_settings WHERE key='voice.encryption_keys'"))
-        {
-            assertTrue(row.next());
-            assertEquals("[]", row.getString(1));
-            assertTrue(row.getLong(2) > 0);
-            assertFalse(row.next());
-        }
-        return contents(connection, false, true, true);
+        return contents(connection, false, true, CurrentFormatTestDatabase.verifiedAddedSettings(connection, 55));
     }
 
     private static Map<String,List<String>> contents(Connection connection, boolean applyRetirement,
-                                                    boolean splitProjection, boolean excludeNicknameDefault) throws Exception
+                                                    boolean splitProjection, Set<String> addedSettings) throws Exception
     {
         Map<String,List<String>> result = new LinkedHashMap<>();
         List<String> tables = CurrentFormatTestDatabase.retainedMonolithTables(connection);
@@ -365,8 +349,7 @@ class Format55To56DatabaseMigrationTest
                     String key = rows.getString(1);
                     if(table.equals("database_metadata") && DatabaseFormatCatalog.FORMAT_VERSION_KEY.equals(key)) continue;
                     if(applyRetirement && table.equals("application_settings") && VOICE_KEY.equals(key)) continue;
-                    if(excludeNicknameDefault && table.equals("application_settings") &&
-                        List.of("receiver.nicknames", "voice.encryption_keys").contains(key)) continue;
+                    if(table.equals("application_settings") && addedSettings.contains(key)) continue;
                     List<String> row = new ArrayList<>();
                     for(int column = 1; column <= rows.getMetaData().getColumnCount(); column++)
                     {

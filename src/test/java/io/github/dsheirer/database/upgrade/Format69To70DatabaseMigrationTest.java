@@ -15,6 +15,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -147,17 +148,7 @@ class Format69To70DatabaseMigrationTest
     {
         try(var connection = open(database))
         {
-            boolean currentKeys = version >= 76 && ConfigurationHistoryDatabase.isPairedConfiguration(connection);
-            if(currentKeys)
-            {
-                try(var query = connection.createStatement(); var row = query.executeQuery(
-                    "SELECT settings_json,updated_at_ms FROM application_settings WHERE key='voice.encryption_keys'"))
-                {
-                    assertTrue(row.next()); assertEquals("[]", row.getString(1)); assertTrue(row.getLong(2) > 0);
-                    assertFalse(row.next());
-                }
-            }
-            assertEquals(expected, snapshot(connection, false, currentKeys));
+            assertEquals(expected, snapshot(connection));
             assertEquals(version, DatabaseFormatCatalog.inspect(connection).version());
         }
     }
@@ -166,9 +157,6 @@ class Format69To70DatabaseMigrationTest
     private static Map<String,List<String>> snapshot(Connection connection) throws Exception
     { return snapshot(connection, false); }
     private static Map<String,List<String>> snapshot(Connection connection, boolean upgradedPreferences) throws Exception
-    { return snapshot(connection, upgradedPreferences, false); }
-    private static Map<String,List<String>> snapshot(Connection connection, boolean upgradedPreferences,
-        boolean excludeNewKeyDefault) throws Exception
     {
         boolean currentNotifications = upgradedPreferences || DatabaseFormatCatalog.inspect(connection).version() >= 79;
         Map<String,List<String>> result = new LinkedHashMap<>(); List<String> tables = new ArrayList<>();
@@ -185,6 +173,8 @@ class Format69To70DatabaseMigrationTest
                 assertEquals("0", scalar(connection, "SELECT count(*) FROM p25_site_bsi"));
                 continue;
             }
+            Set<String> addedSettings = table.equals("application_settings") ?
+                CurrentFormatTestDatabase.verifiedAddedSettings(connection, 69) : Set.of();
             List<String> rows = new ArrayList<>();
             String where = table.equals("database_metadata") ? " WHERE key<>'database_format_version'" : "";
             try(var query = connection.createStatement(); var values = query.executeQuery("SELECT * FROM " + table + where))
@@ -193,8 +183,7 @@ class Format69To70DatabaseMigrationTest
                 {
                     if(CurrentFormatTestDatabase.addedMessageDefinition(table, values)) continue;
                     if(currentNotifications && CurrentFormatTestDatabase.retiredNotificationRow(table, values)) continue;
-                    if(excludeNewKeyDefault && table.equals("application_settings") &&
-                        "voice.encryption_keys".equals(values.getString("key"))) continue;
+                    if(table.equals("application_settings") && addedSettings.contains(values.getString("key"))) continue;
                     StringBuilder row = new StringBuilder();
                     for(int index = 1; index <= values.getMetaData().getColumnCount(); index++)
                     {
