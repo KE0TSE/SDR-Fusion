@@ -15,20 +15,30 @@ import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU2Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDUMessage;
 import io.github.dsheirer.module.decode.traffic.TrunkedIdentityDomain;
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
+import java.net.SocketAddress;
+import java.net.SocketOption;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.MembershipKey;
+import java.nio.channels.spi.SelectorProvider;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
@@ -69,6 +79,59 @@ class P25ReflectorBroadcasterTest
             ready.countDown();
             reflector.stop();
         }
+    }
+
+    @Test void overflowBeforeFirstPlayoutDoesNotCountAQueuedCall() throws Exception
+    {
+        var reflector = new P25ReflectorBroadcaster(new P25ReflectorConfiguration(), () -> false);
+        try(var channel = new TestChannel())
+        {
+            var endpoint = reflector.new Endpoint(new P25ReflectorConfiguration.Route(GROUP, 41000, "Test"), channel);
+            endpoint.control();
+            // The worker drains events before ticking. A fourth fresh block discards the first three.
+            var event = voiceEvent();
+            for(int i = 0; i < 4; i++) endpoint.accept(event, 0);
+            endpoint.tick(0);
+            assertEquals(1, reflector.getAgedOffAudioCount());
+            assertEquals(0, channel.voiceAttempts);
+            assertEquals(0, reflector.getStreamedAudioCount());
+        }
+    }
+
+    @Test void onlyAcceptedVoiceCountsEvenWhenEndPacketsSucceed() throws Exception
+    {
+        var reflector = new P25ReflectorBroadcaster(new P25ReflectorConfiguration(), () -> false);
+        try(var channel = new TestChannel())
+        {
+            var endpoint = reflector.new Endpoint(new P25ReflectorConfiguration.Route(GROUP, 41000, "Test"), channel);
+            endpoint.control();
+            channel.acceptOne = true;
+            endpoint.accept(voiceEvent(), 0);
+            endpoint.tick(0);
+            endpoint.finish();
+            assertEquals(1, reflector.getStreamedAudioCount());
+
+            // The next call gets only zero-byte results. The previous success must not carry over.
+            endpoint.accept(voiceEvent(), 0);
+            endpoint.tick(0);
+            endpoint.finish();
+            assertEquals(1, reflector.getStreamedAudioCount());
+
+            channel.failVoice = true;
+            endpoint.accept(voiceEvent(), 0);
+            endpoint.tick(0);
+            endpoint.finish();
+            assertEquals(27, channel.voiceAttempts);
+            assertEquals(3, channel.ends);
+            assertEquals(9, reflector.getAudioErrorCount());
+            assertEquals(1, reflector.getStreamedAudioCount());
+        }
+    }
+
+    private static P25VoiceEvent voiceEvent()
+    {
+        return new P25VoiceEvent(new CallLegId(1, 1, 0), source(UUID.randomUUID().toString(), 17), GROUP, RADIO,
+            new LDU1Message(new CorrectedBinaryMessage(1568), 0x123, System.currentTimeMillis()));
     }
 
     @Test void idleDirectoryAndLiveVoiceFollowTheSameAssignment() throws Exception
@@ -158,6 +221,7 @@ class P25ReflectorBroadcasterTest
                 "Queued LDUs were released together");
             assertArrayEquals(P25ReflectorPacket.end(), receive(first));
             assertArrayEquals(P25ReflectorPacket.end(), receive(second));
+            await(() -> reflector.getStreamedAudioCount() == 1);
             reflector.update(Map.of(), true);
             await(() -> reflector.status().talkgroups().isEmpty());
             assertTrue(directory(http, config.getPort()).isEmpty());
@@ -220,5 +284,56 @@ class P25ReflectorBroadcasterTest
         var packet = new DatagramPacket(new byte[64], 64);
         socket.receive(packet);
         return Arrays.copyOf(packet.getData(), packet.getLength());
+    }
+
+    /** One simulated listener, with deterministic nonblocking send results and no network I/O. */
+    private static final class TestChannel extends DatagramChannel
+    {
+        int voiceAttempts, ends;
+        boolean acceptOne, failVoice;
+
+        TestChannel() { super(SelectorProvider.provider()); }
+
+        @Override public SocketAddress receive(ByteBuffer data)
+        {
+            data.put((byte)0xF0).put("N0CALL    ".getBytes(StandardCharsets.US_ASCII));
+            return new InetSocketAddress(InetAddress.getLoopbackAddress(), 12345);
+        }
+
+        @Override public int send(ByteBuffer data, SocketAddress destination) throws IOException
+        {
+            int kind = data.get(0) & 0xFF;
+            if(kind == 0x80) ends++;
+            else if(kind != 0xF0)
+            {
+                voiceAttempts++;
+                if(failVoice) throw new IOException("Simulated voice send failure");
+                if(!acceptOne) return 0;
+                acceptOne = false;
+            }
+            int count = data.remaining();
+            data.position(data.limit());
+            return count;
+        }
+
+        @Override protected void implCloseSelectableChannel() {}
+        @Override protected void implConfigureBlocking(boolean block) { throw new AssertionError(); }
+        @Override public DatagramChannel bind(SocketAddress address) { throw new AssertionError(); }
+        @Override public DatagramChannel connect(SocketAddress address) { throw new AssertionError(); }
+        @Override public DatagramChannel disconnect() { throw new AssertionError(); }
+        @Override public DatagramSocket socket() { throw new AssertionError(); }
+        @Override public boolean isConnected() { throw new AssertionError(); }
+        @Override public SocketAddress getLocalAddress() { throw new AssertionError(); }
+        @Override public SocketAddress getRemoteAddress() { throw new AssertionError(); }
+        @Override public <T> T getOption(SocketOption<T> option) { throw new AssertionError(); }
+        @Override public <T> DatagramChannel setOption(SocketOption<T> option, T value) { throw new AssertionError(); }
+        @Override public Set<SocketOption<?>> supportedOptions() { throw new AssertionError(); }
+        @Override public MembershipKey join(InetAddress group, NetworkInterface nic) { throw new AssertionError(); }
+        @Override public MembershipKey join(InetAddress group, NetworkInterface nic, InetAddress source)
+        { throw new AssertionError(); }
+        @Override public int read(ByteBuffer data) { throw new AssertionError(); }
+        @Override public int write(ByteBuffer data) { throw new AssertionError(); }
+        @Override public long read(ByteBuffer[] buffers, int offset, int length) { throw new AssertionError(); }
+        @Override public long write(ByteBuffer[] buffers, int offset, int length) { throw new AssertionError(); }
     }
 }

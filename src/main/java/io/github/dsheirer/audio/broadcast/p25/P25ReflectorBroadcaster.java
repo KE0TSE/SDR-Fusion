@@ -255,7 +255,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
         boolean listening;
     }
 
-    private final class Endpoint
+    final class Endpoint
     {
         final int talkgroup;
         final int port;
@@ -268,6 +268,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
         int radio, index;
         long due, lastVoice;
         boolean ending;
+        boolean sentVoice;
 
         Endpoint(Route route, DatagramChannel channel)
         {
@@ -350,7 +351,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
                 // and leave individual word playout to the receiving gateway.
                 for(byte[] word: blocks.remove())
                 {
-                    send(P25ReflectorPacket.voice(radio, talkgroup, index, word));
+                    sentVoice |= send(P25ReflectorPacket.voice(radio, talkgroup, index, word));
                     index = (index + 1) % (2 * WORDS_PER_LDU);
                 }
                 // Recover at most one frame per block after a delayed wakeup.
@@ -359,25 +360,29 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
             return due - now;
         }
 
-        void send(byte[] packet)
+        private boolean send(byte[] packet)
         {
+            boolean sent = false;
             for(var client: clients.entrySet())
             {
                 if(packet[0] == 0x62) client.getValue().listening = true;
                 if(!client.getValue().listening) continue;
-                try { socket.send(ByteBuffer.wrap(packet), client.getKey()); }
+                try { sent |= socket.send(ByteBuffer.wrap(packet), client.getKey()) > 0; }
                 catch(IOException e) { incrementErrorAudioCount(); }
             }
+            return sent;
         }
 
         void finish()
         {
             if(leg == null) return;
             send(P25ReflectorPacket.end());
-            incrementStreamedAudioCount();
+            // A queued leg can be dropped before playout. An end packet alone is not voice delivery.
+            if(sentVoice) incrementStreamedAudioCount();
             leg = null;
             index = 0;
             ending = false;
+            sentVoice = false;
             blocks.clear();
         }
 
