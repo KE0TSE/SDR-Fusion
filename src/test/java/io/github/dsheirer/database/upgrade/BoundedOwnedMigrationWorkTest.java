@@ -31,9 +31,9 @@ class BoundedOwnedMigrationWorkTest
     private static final int ADDED_EVENTS = 20_000;
     private static final int VM_INTERVAL = 100;
     private static final int VM_BUDGET = 100_000;
-    // The 71→83 chain now includes a paired marker update and schema admission. Both the tiny fixture
-    // and its +20,000-event counterpart measured 153,400 VM operations. Each step keeps its 100,000 limit.
-    private static final int FULL_71_TO_CURRENT_VM_BUDGET = 160_000;
+    // The 71→84 chain includes both P25 streaming marker updates and schema admission. The tiny fixture
+    // and its +20,000-event counterpart each measured 164,100 VM operations. Each step keeps its 100,000 limit.
+    private static final int FULL_71_TO_CURRENT_VM_BUDGET = 170_000;
     private static final int VM_GROWTH_ALLOWANCE = 2_000;
     @TempDir Path directory;
 

@@ -112,12 +112,19 @@ class StreamingAdministrationServiceTest
             changes.put("name","Test " + provider.id());
             if(provider.id().equals("P25_REFLECTOR"))
             {
+                var publication = provider.fields().stream().filter(field -> field.key().equals("publish_aliases")).findFirst().orElseThrow();
+                assertEquals("Publish radio aliases", publication.label());
+                assertEquals("boolean", publication.type());
+                assertFalse(publication.advanced());
+                assertThrows(IllegalArgumentException.class, () -> StreamingConfigurationCodec.apply(original,
+                    Map.of("name", "Reflector", "publish_aliases", "true")));
                 assertTrue(provider.fields().stream().noneMatch(field -> field.type().equals("password") ||
                     field.key().equals("host") || field.key().equals("maximum_recording_age")));
                 assertThrows(IllegalArgumentException.class, () -> StreamingConfigurationCodec.apply(original,
                     Map.of("name", "Reflector", "first_udp_port", 50000, "last_udp_port", 40000)));
                 continue;
             }
+            assertTrue(provider.fields().stream().noneMatch(field -> field.key().equals("publish_aliases")));
             String secret=provider.fields().stream().filter(field -> field.type().equals("password")).findFirst().orElseThrow().key();
             changes.put(secret,"test-secret-not-for-browser");
             boolean configurableAge=provider.fields().stream().anyMatch(field -> field.key().equals("maximum_recording_age"));
@@ -317,6 +324,50 @@ class StreamingAdministrationServiceTest
             assertEquals(current,streams.aliases(id,"",false,0,50).revision(), "failed saves preserve routing");
         }
         finally { manager.flushConfiguration();MyEventBus.getGlobalEventBus().unregister(manager.getChannelProcessingManager()); }
+    }
+
+    @Test void reflectorAliasPublicationRequiresAnExplicitPerDestinationChoice() throws Exception
+    {
+        Path root = temporary.resolve("reflector-publication");
+        SdrTrunkTestDatabase.create(SdrTrunkDatabasePath.getDatabasePath(root));
+        String provider = "P25_REFLECTOR";
+        String id;
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null);
+            var model = manager.getBroadcastModel())
+        {
+            manager.init();
+            var service = manager.getStreamingAdministrationService();
+            assertEquals(false, service.template(provider).settings().get("publish_aliases"));
+            var created = service.save(null, provider, Map.of("name", "County"), null);
+            id = created.configurationId();
+            assertFalse(((P25ReflectorConfiguration)model.getBroadcastConfiguration(id)).isPublishAliases());
+            var saved = service.save(id, provider, Map.of("publish_aliases", true), created.editRevision());
+            assertNotEquals(created.editRevision(), saved.editRevision());
+            assertThrows(StreamingAdministrationService.StaleRevisionException.class, () ->
+                service.save(id, provider, Map.of("publish_aliases", false), created.editRevision()));
+            service.save(id, provider, Map.of("name", "Metro"), saved.editRevision());
+            var copy = (P25ReflectorConfiguration)model.getBroadcastConfiguration(id).copyOf();
+            assertTrue(copy.isPublishAliases());
+            assertNotEquals(id, copy.getConfigurationId());
+            assertFalse(copy.isEnabled());
+            assertEquals(false, service.template(provider).settings().get("publish_aliases"));
+        }
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null);
+            var model = manager.getBroadcastModel())
+        {
+            manager.init();
+            var service = manager.getStreamingAdministrationService();
+            var entry = service.get(id);
+            assertEquals(true, entry.destination().settings().get("publish_aliases"));
+            service.save(id, provider, Map.of("publish_aliases", false), entry.editRevision());
+            assertFalse(((P25ReflectorConfiguration)model.getBroadcastConfiguration(id)).isPublishAliases());
+        }
+        try(var manager = new ConfigurationManager(new TestPreferences(root), null, new AliasModel(), null);
+            var model = manager.getBroadcastModel())
+        {
+            manager.init();
+            assertFalse(((P25ReflectorConfiguration)model.getBroadcastConfiguration(id)).isPublishAliases());
+        }
     }
 
     @Test void reflectorDefaultsReservePortsAcrossEditsAndRestarts() throws Exception

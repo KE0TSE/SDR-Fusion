@@ -144,6 +144,7 @@ public final class ReceiverWebServices implements AutoCloseable
             TunerManager tunerManager = Objects.requireNonNull(configuration.getTunerManager());
             RemoteLinkAdministrationService remoteLinkAdministrationService = remoteLinks;
             mDatabase = new StatsWebDatabase(userPreferences);
+            configuration.getBroadcastModel().setReflectorAliasDirectory(mDatabase::p25ReflectorAliases);
             mEntityCatalog = new WebEntityNavigationCatalog(mDatabase::webEntityNavigationSnapshot);
             ApplicationSettingsStore receiverSettings = new ApplicationSettingsStore(
                 SdrTrunkDatabasePath.getDatabasePath(userPreferences));

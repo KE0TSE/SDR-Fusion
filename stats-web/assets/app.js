@@ -8547,7 +8547,7 @@ async function prepareWorkspaceGuideSample(view, section, context) {
     ] : tuners ? [
       Promise.resolve(null), import('./guides/tuners-presentation.js?v=3')
     ] : streaming ? [
-      import('./features/streaming.js?v=23'), import('./guides/streaming-presentation.js?v=5')
+      import('./features/streaming.js?v=24'), import('./guides/streaming-presentation.js?v=5')
     ] : [
       import('./features/radioreference-import.js?v=43'), import('./guides/radioreference-presentation.js?v=1')
     ]);
@@ -32404,7 +32404,7 @@ function streamingPageSurface(workspace) {
 
 async function renderStreaming() {
   const renderContext = captureRenderContext();
-  const { createStreamingWorkspace } = await import('./features/streaming.js?v=23');
+  const { createStreamingWorkspace } = await import('./features/streaming.js?v=24');
   if (!renderIsCurrent(renderContext)) return;
   const workspace = createStreamingWorkspace(streamingWorkspaceDependencies({ signal: renderContext.signal }));
   if (!beginPage(renderContext, ...streamingPageSurface(workspace))) workspace.dispose();

@@ -50,6 +50,69 @@ class P25ReflectorBroadcasterTest
     private static final int GROUP = 1201;
     private static final int RADIO = 123456;
 
+    @Test void aliasesAreOptInAndRefreshOnReadWithoutAffectingHosts() throws Exception
+    {
+        for(boolean publish: new boolean[]{false, true})
+        {
+            var config = new P25ReflectorConfiguration();
+            config.setChannelConfigurationId(UUID.randomUUID().toString());
+            config.setAliasListId(17);
+            assertFalse(config.isPublishAliases());
+            config.setPublishAliases(publish);
+            try(var tcp = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")))
+            {
+                config.setPort(tcp.getLocalPort());
+            }
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            var reflector = new P25ReflectorBroadcaster(config, () -> false, (channel, list) -> {
+                assertEquals(config.getChannelConfigurationId(), channel);
+                assertEquals(17L, list);
+                int count = reads.incrementAndGet();
+                if(count == 3) throw new IllegalStateException("Private source detail");
+                return Map.of("system", "p25:abcde:123", "aliases", Map.of("123456", count == 1 ? "Engine" : "Rescue"));
+            });
+            reflector.update(Map.of(), true);
+            try(var http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build())
+            {
+                reflector.start();
+                await(() -> reflector.getBroadcastState() == BroadcastState.CONNECTED);
+                URI base = URI.create("http://127.0.0.1:" + config.getPort());
+                var hosts = HttpRequest.newBuilder(base.resolve("/P25Hosts.json")).build();
+                var aliases = HttpRequest.newBuilder(base.resolve("/P25Aliases.json")).build();
+                var body = HttpResponse.BodyHandlers.ofString();
+                var json = new ObjectMapper();
+                var directory = json.readTree(http.send(hosts, body).body());
+                assertTrue(directory.path("reflectors").isArray());
+                assertEquals(publish, directory.has("aliases"));
+                assertEquals(0, reads.get());
+                if(!publish)
+                {
+                    assertEquals(404, http.send(aliases, body).statusCode());
+                    assertEquals(0, reads.get());
+                    continue;
+                }
+                assertEquals("P25Aliases.json", directory.get("aliases").textValue());
+                var first = http.send(aliases, body);
+                assertEquals("no-store", first.headers().firstValue("Cache-Control").orElseThrow());
+                assertEquals("Engine", json.readTree(first.body()).at("/aliases/123456").textValue());
+                assertEquals("Rescue", json.readTree(http.send(aliases, body).body()).at("/aliases/123456").textValue());
+                var unavailable = http.send(aliases, body);
+                assertEquals(503, unavailable.statusCode());
+                assertTrue(unavailable.body().isEmpty());
+                assertEquals(200, http.send(hosts, body).statusCode());
+                assertEquals(404, http.send(HttpRequest.newBuilder(base.resolve("/P25Aliases.json/extra")).build(), body).statusCode());
+                reflector.update(Map.of(), false);
+                assertFalse(json.readTree(http.send(hosts, body).body()).has("aliases"));
+                assertEquals(404, http.send(aliases, body).statusCode());
+                assertEquals(3, reads.get());
+            }
+            finally
+            {
+                reflector.stop();
+            }
+        }
+    }
+
     @Test void aStalledOutputCannotBlockTheDecoder() throws Exception
     {
         var config = new P25ReflectorConfiguration();
@@ -60,7 +123,7 @@ class P25ReflectorBroadcasterTest
             try { ready.await(); }
             catch(InterruptedException e) { Thread.currentThread().interrupt(); }
             return false;
-        });
+        }, null);
         reflector.update(Map.of(GROUP, new P25ReflectorConfiguration.Route(GROUP, 41000, "Dispatch")), true);
         var event = new P25VoiceEvent(new CallLegId(1, 1, 0), source(config.getChannelConfigurationId(), 17),
             GROUP, RADIO, new LDU1Message(new CorrectedBinaryMessage(1568), 0x123, System.currentTimeMillis()));
@@ -83,7 +146,7 @@ class P25ReflectorBroadcasterTest
 
     @Test void overflowBeforeFirstPlayoutDoesNotCountAQueuedCall() throws Exception
     {
-        var reflector = new P25ReflectorBroadcaster(new P25ReflectorConfiguration(), () -> false);
+        var reflector = new P25ReflectorBroadcaster(new P25ReflectorConfiguration(), () -> false, null);
         try(var channel = new TestChannel())
         {
             var endpoint = reflector.new Endpoint(new P25ReflectorConfiguration.Route(GROUP, 41000, "Test"), channel);
@@ -100,7 +163,7 @@ class P25ReflectorBroadcasterTest
 
     @Test void onlyAcceptedVoiceCountsEvenWhenEndPacketsSucceed() throws Exception
     {
-        var reflector = new P25ReflectorBroadcaster(new P25ReflectorConfiguration(), () -> false);
+        var reflector = new P25ReflectorBroadcaster(new P25ReflectorConfiguration(), () -> false, null);
         try(var channel = new TestChannel())
         {
             var endpoint = reflector.new Endpoint(new P25ReflectorConfiguration.Route(GROUP, 41000, "Test"), channel);
@@ -150,7 +213,7 @@ class P25ReflectorBroadcasterTest
             config.setLastUdpPort(Math.max(udp.getLocalPort(), other.getLocalPort()));
         }
         int port = config.getFirstUdpPort();
-        var reflector = new P25ReflectorBroadcaster(config, () -> false);
+        var reflector = new P25ReflectorBroadcaster(config, () -> false, null);
         reflector.update(Map.of(GROUP, new P25ReflectorConfiguration.Route(GROUP, port, "Transit"),
             GROUP + 1, new P25ReflectorConfiguration.Route(GROUP + 1, config.getLastUdpPort(), "Dispatch")), true);
         try(var http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();

@@ -34,6 +34,12 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
 {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String DIRECTORY = "/P25Hosts.json";
+    private static final String ALIASES = "/P25Aliases.json";
+    @FunctionalInterface
+    public interface AliasDirectory
+    {
+        Map<String,Object> read(String channelConfigurationId, long aliasListId);
+    }
     private static final int WORDS_PER_LDU = 9;
     private static final long FRAME_NS = 20_000_000L;
     private static final long LDU_NS = WORDS_PER_LDU * FRAME_NS;
@@ -42,6 +48,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
     private final BoundedMpscReferenceQueue<P25VoiceEvent> mVoice = new BoundedMpscReferenceQueue<>(128);
     private final AtomicInteger mDropped = new AtomicInteger();
     private final BooleanSupplier mNetworkAccess;
+    private final AliasDirectory mAliasDirectory;
     private final Map<Integer,Endpoint> mEndpoints = new TreeMap<>();
     private volatile Selection mSelection = new Selection(Map.of(), false);
     private volatile Status mStatus;
@@ -52,10 +59,12 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
     public record Status(int directoryPort, int clients, List<Talkgroup> talkgroups) {}
     public record Talkgroup(int talkgroup, int port, String name, int clients) {}
 
-    public P25ReflectorBroadcaster(P25ReflectorConfiguration config, BooleanSupplier networkAccess)
+    public P25ReflectorBroadcaster(P25ReflectorConfiguration config, BooleanSupplier networkAccess,
+                                   AliasDirectory aliasDirectory)
     {
         super(config);
         mNetworkAccess = networkAccess;
+        mAliasDirectory = aliasDirectory;
         publishStatus();
     }
 
@@ -129,6 +138,7 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
         try(Selector selector = Selector.open())
         {
             http.createContext(DIRECTORY, this::directory);
+            if(getBroadcastConfiguration().isPublishAliases()) http.createContext(ALIASES, this::directory);
             http.start();
             Selection applied = null;
             long expiryCheck = 0;
@@ -230,9 +240,29 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
     {
         try(exchange)
         {
-            if(!"GET".equals(exchange.getRequestMethod()) || !DIRECTORY.equals(exchange.getRequestURI().getPath()))
+            var config = getBroadcastConfiguration();
+            String path = exchange.getRequestURI().getPath();
+            boolean publish = config.isPublishAliases() && mSelection.sourceAvailable() && mAliasDirectory != null;
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            if(!"GET".equals(exchange.getRequestMethod()) || !(DIRECTORY.equals(path) || publish && ALIASES.equals(path)))
             {
                 exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            if(ALIASES.equals(path))
+            {
+                // Only an explicit HTTP read touches the database, never voice delivery.
+                Map<String,Object> snapshot;
+                try
+                {
+                    snapshot = mAliasDirectory.read(config.getChannelConfigurationId(), config.getAliasListId());
+                }
+                catch(RuntimeException unavailable)
+                {
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                sendJson(exchange, snapshot);
                 return;
             }
             // The address the gateway reached is usable even when listening on every interface.
@@ -241,12 +271,17 @@ public final class P25ReflectorBroadcaster extends AbstractAudioBroadcaster<P25R
             var entries = mStatus.talkgroups().stream().map(group ->
                 Map.of("designator", group.talkgroup(), "name", group.name(), "sponsor", sponsor,
                     "ipv4", host, "port", group.port())).toList();
-            byte[] json = JSON.writeValueAsBytes(Map.of("reflectors", entries));
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-            exchange.sendResponseHeaders(200, json.length);
-            exchange.getResponseBody().write(json);
+            sendJson(exchange, publish ? Map.of("reflectors", entries, "aliases", ALIASES.substring(1))
+                : Map.of("reflectors", entries));
         }
+    }
+
+    private static void sendJson(HttpExchange exchange, Map<String,?> data) throws IOException
+    {
+        byte[] json = JSON.writeValueAsBytes(data);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, json.length);
+        exchange.getResponseBody().write(json);
     }
 
     private static final class Peer

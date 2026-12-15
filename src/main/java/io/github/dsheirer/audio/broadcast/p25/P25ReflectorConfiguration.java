@@ -28,6 +28,7 @@ public final class P25ReflectorConfiguration extends BroadcastConfiguration
     private static final int UDP_BLOCK_SIZE = 1000;
     private long mAliasListId;
     private String mChannelConfigurationId;
+    private boolean mPublishAliases;
     private int mFirstUdpPort = UDP_START;
     private int mLastUdpPort = UDP_START + UDP_BLOCK_SIZE - 1;
     private Map<Integer,Integer> mReservations = Map.of();
@@ -51,6 +52,8 @@ public final class P25ReflectorConfiguration extends BroadcastConfiguration
     public void setAliasListId(long id) { mAliasListId = id; }
     public String getChannelConfigurationId() { return mChannelConfigurationId; }
     public void setChannelConfigurationId(String id) { mChannelConfigurationId = id; }
+    public boolean isPublishAliases() { return mPublishAliases; }
+    public void setPublishAliases(boolean publish) { mPublishAliases = publish; }
     public int getFirstUdpPort() { return mFirstUdpPort; }
     public void setFirstUdpPort(int port) { mFirstUdpPort = port; }
     public int getLastUdpPort() { return mLastUdpPort; }

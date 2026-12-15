@@ -147,7 +147,7 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
     if (provider === 'P25_REFLECTOR') {
       const port = (key, label) => ({key, label, type:'number', minimum:1, maximum:65535, advanced:true});
       status.provider_label = 'Private P25 Reflector';
-      definition.settings = {name:'County Dispatch', enabled:true, alias_list_id:7, channel_configuration_id:'north',
+      definition.settings = {name:'County Dispatch', enabled:true, alias_list_id:7, channel_configuration_id:'north', publish_aliases:false,
         port:40999, first_udp_port:41000, last_udp_port:41999};
       definition.configured_credentials = [];
       status.name = definition.settings.name;
@@ -168,6 +168,7 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
         {id:'BROADCASTIFY_CALL_SITE', label:'Broadcastify Calls (Trunked Site)', fields:[...fields,list,source('Trunked site')]},
         {id:provider, label:status.provider_label, connection_test:false, fields:[
           ...fields.slice(0,2), list, source('P25 source'),
+          { key:'publish_aliases', label:'Publish radio aliases', type:'boolean' },
           port('port','Directory HTTP port'), port('first_udp_port','First UDP port'), port('last_udp_port','Last UDP port')
         ]}
       ];
@@ -204,7 +205,7 @@ async function install(page, theme = 'light', empty = false, radioReferenceAllow
       if(suffix==='/options') return optionsData;
       if(provider==='P25_REFLECTOR' && suffix.startsWith('/templates/')) return {
         provider:suffix.split('/').at(-1), configured_credentials:[], settings:{
-          name:'', enabled:false, alias_list_id:0, channel_configuration_id:null,
+          name:'', enabled:false, alias_list_id:0, channel_configuration_id:null, publish_aliases:false,
           port:empty?40999:40998, first_udp_port:empty?41000:42000, last_udp_port:empty?41999:42999}
       };
       if(suffix.startsWith('/templates/')) return {...structuredClone(definition),settings:{...definition.settings,name:'',enabled:false},configured_credentials:[]};
@@ -743,9 +744,11 @@ test('create a private P25 reflector without offering conventional channels to t
   const modal = page.getByRole('dialog');
   const provider = modal.getByLabel('Provider', {exact:true});
   await provider.selectOption('BROADCASTIFY_CALL_SITE');
+  await expect(modal.getByRole('checkbox', {name:'Publish radio aliases'})).toHaveCount(0);
   await modal.locator('select[name="alias_list_id"]').selectOption('7');
   await expect(modal.locator('select[name="channel_configuration_id"] option')).toHaveText(['Choose…','North Ridge','Other source']);
   await provider.selectOption('P25_REFLECTOR');
+  await expect(modal.getByRole('checkbox', {name:'Publish radio aliases'})).not.toBeChecked();
   await expect(modal.getByText('Suggested ports · HTTP 40999 · UDP 41000–41999')).toBeVisible();
   await expect(modal.getByLabel('Directory HTTP port')).toBeHidden();
   await modal.getByLabel('Name', {exact:true}).fill('County Dispatch');
@@ -807,6 +810,41 @@ test('P25 reflector repair only changes the saved ports after review and save', 
 });
 
 for (const [theme, viewport] of [['light', {width:1440,height:1000}], ['dark', {width:320,height:740}]]) {
+  test(`P25 reflector alias publication is an explicit reversible choice in ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await install(page, theme, false, true, 60, 'P25_REFLECTOR');
+    await page.getByRole('button', {name:'County Dispatch', exact:true}).click();
+    const modal = page.getByRole('dialog');
+    const aliases = modal.getByRole('checkbox', {name:'Publish radio aliases', exact:true});
+    const save = modal.getByRole('button', {name:'Save settings', exact:true});
+    await expect(aliases).not.toBeChecked();
+    const detail = modal.getByText('Shares configured and learned radio names with anyone who can access the reflector directory.', {exact:true});
+    await detail.scrollIntoViewIfNeeded();
+    await expect(detail).toBeInViewport();
+    expect(await modal.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await page.screenshot({path:testInfo.outputPath(`publish-aliases-${theme}.png`)});
+    await expectContrast(page, {rootSelector:'.streaming-editor-modal'});
+    await aliases.focus();
+    await aliases.press('Space');
+    await expect(aliases).toBeChecked();
+    await page.evaluate(() => { window.streamingTest.stale = true; });
+    await save.click();
+    await expect(modal.getByRole('button', {name:'Reload current values'})).toBeVisible();
+    await expect(aliases).toBeChecked();
+    await page.evaluate(() => { window.streamingTest.stale = false; });
+    await save.click();
+    await expect(modal.locator('.streaming-editor')).not.toHaveClass(/is-dirty/);
+    await expect(aliases).toBeChecked();
+    await aliases.press('Space');
+    await save.click();
+    await expect(modal.locator('.streaming-editor')).not.toHaveClass(/is-dirty/);
+    await expect(aliases).not.toBeChecked();
+    const writes = await page.evaluate(() => window.streamingTest.calls.filter(([, options]) => options.method === 'PUT'));
+    expect(writes.map(([, options]) => options.body.settings)).toEqual([
+      {publish_aliases:true}, {publish_aliases:true}, {publish_aliases:false}
+    ]);
+  });
+
   test(`private P25 reflector uses saved source, assignments and directory in ${theme}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await install(page, theme, false, true, 60, 'P25_REFLECTOR');

@@ -3544,6 +3544,90 @@ class StatsWebDatabaseTest
     }
 
     @Test
+    void p25ReflectorAliasesUseTheCurrentChannelListAndSystemOnly() throws Exception
+    {
+        Map<String,Object> unresolved = Map.of("system", "", "aliases", Map.of());
+        assertEquals(unresolved, mDatabase.p25ReflectorAliases(P25_CHANNEL_A, 72));
+        assertEquals(unresolved, mDatabase.p25ReflectorAliases(DMR_CHANNEL, 74));
+        assertEquals(unresolved, mDatabase.p25ReflectorAliases(QUIET_CHANNEL, 71));
+        assertEquals(Map.of("system", RADIO_SYSTEM_KEY, "aliases", Map.of()),
+            mDatabase.p25ReflectorAliases(P25_CHANNEL_A, 71));
+        try(Connection connection = openFixture(); Statement statement = connection.createStatement())
+        {
+            statement.executeUpdate("""
+                INSERT INTO alias(id,alias_list_id,name,matcher_type,protocol,value) VALUES
+                    (7110,71,' Engine Twelve ','RADIO_ID','APCO25',202),
+                    (7111,71,'Unheard Unit','RADIO_ID','APCO25_PHASE2',204),
+                    (7112,71,'Other Protocol','RADIO_ID','DMR',205),
+                    (7210,72,'Other Site','RADIO_ID','APCO25',202)
+                """);
+            statement.executeUpdate("""
+                INSERT INTO alias(id,alias_list_id,name,matcher_type,protocol,min_value,max_value)
+                VALUES(7113,71,'Fleet','RADIO_ID_RANGE','APCO25',203,209)
+                """);
+            statement.executeUpdate("""
+                INSERT INTO radio_system(id,system_key,protocol_code,p25_wacn,p25_system_id,first_seen_ms,last_seen_ms)
+                VALUES(81,'p25:bee00:500',1,0xBEE00,0x500,1000,5000)
+                """);
+            statement.executeUpdate("""
+                INSERT INTO radio_system_identity_summary(radio_system_id,identity_kind_code,home_wacn,
+                    home_system_id,identity_id,first_seen_ms,last_seen_ms,last_talker_alias,last_talker_alias_seen_ms)
+                VALUES(71,2,0xBEE00,0x49F,203,1000,5000,'Unit 203',5000),
+                      (71,2,0xBEE00,0x500,206,1000,5000,'Foreign Subscriber',5000),
+                      (71,2,-1,-1,207,1000,5000,'Unresolved Local',5000),
+                      (81,2,0xBEE00,0x500,208,1000,5000,'Other System',5000)
+                """);
+            statement.executeUpdate("UPDATE radio_system_identity_summary SET last_talker_alias='OTA', " +
+                "last_talker_alias_seen_ms=4000 WHERE id IN (7101,7102)");
+        }
+        assertEquals(Map.of("system", RADIO_SYSTEM_KEY, "aliases",
+            Map.of("202", "Engine Twelve", "203", "Unit 203", "204", "Unheard Unit")),
+            mDatabase.p25ReflectorAliases(P25_CHANNEL_A, 71));
+        assertEquals(Map.of("system", RADIO_SYSTEM_KEY, "aliases", Map.of("202", "Other Site", "203", "Unit 203")),
+            mDatabase.p25ReflectorAliases(P25_CHANNEL_B, 72));
+        try(Connection connection = openFixture(); Statement statement = connection.createStatement())
+        {
+            statement.executeUpdate("DELETE FROM configuration.configuration_channel WHERE sort_order=71");
+        }
+        assertEquals(unresolved, mDatabase.p25ReflectorAliases(P25_CHANNEL_A, 71));
+    }
+
+    @Test
+    void p25ReflectorAliasesRejectAmbiguityPlaceholdersAndInvalidNames() throws Exception
+    {
+        try(Connection connection = openFixture(); Statement statement = connection.createStatement())
+        {
+            statement.executeUpdate("""
+                INSERT INTO configuration.p25_subscriber_identity(id,home_wacn,home_system_id,subscriber_id)
+                VALUES(901,0xBEE00,0x49F,202),(902,0xBEE00,0x49F,203),(903,0xBEE00,0x500,204)
+                """);
+            statement.executeUpdate("""
+                INSERT INTO alias(id,alias_list_id,name,matcher_type) VALUES
+                    (901,71,'Ambiguous','P25_SUBSCRIBER_IDENTITY'),
+                    (902,71,'Canonical Home','P25_SUBSCRIBER_IDENTITY'),
+                    (903,71,'Foreign','P25_SUBSCRIBER_IDENTITY')
+                """);
+            statement.executeUpdate("INSERT INTO alias_p25_subscriber_identity VALUES (901,901),(902,902),(903,903)");
+            statement.executeUpdate("UPDATE radio_system_identity_summary SET last_talker_alias='OTA', " +
+                "last_talker_alias_seen_ms=4000 WHERE id=7102");
+            statement.executeUpdate("""
+                INSERT INTO alias(alias_list_id,name,matcher_type,protocol,value) VALUES
+                    (71,'Conflict','RADIO_ID','APCO25',202),
+                    (71,'205','RADIO_ID','APCO25',205),
+                    (71,'Radio 206','RADIO_ID','APCO25',206),
+                    (71,'RID 207','RADIO_ID','APCO25',207),
+                    (71,'51','RADIO_ID','APCO25',720001),
+                    (71,'Bad'||char(10)||'Name','RADIO_ID','APCO25',208),
+                    (71,'%s','RADIO_ID','APCO25',209),
+                    (71,'Reserved','RADIO_ID','APCO25',0xFFFFFC),
+                    (71,'Zero','RADIO_ID','APCO25',0)
+                """.formatted("x".repeat(161)));
+        }
+        assertEquals(Map.of("system", RADIO_SYSTEM_KEY, "aliases", Map.of("203", "Canonical Home", "720001", "51")),
+            mDatabase.p25ReflectorAliases(P25_CHANNEL_A, 71));
+    }
+
+    @Test
     void talkerAliasSearchFindsConfiguredNamesBeforePaging() throws Exception
     {
         try(Connection connection = openFixture();

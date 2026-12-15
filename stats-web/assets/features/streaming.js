@@ -362,6 +362,7 @@ export function createStreamingWorkspace(deps) {
       let control;
       if (field.type === 'boolean') {
         const toggle = uiToggleField(field.label, initial === true, field.label,
+          field.key === 'publish_aliases' ? 'Shares configured and learned radio names with anyone who can access the reflector directory.' :
           field.key === 'ignore_certificate_errors' ? 'Disables certificate validation for this destination.' :
             field.key === 'health_reports' ?
               'Every 5 minutes, sends Broadcastify reception and call totals, configured names, site identifiers and frequencies.' : '');

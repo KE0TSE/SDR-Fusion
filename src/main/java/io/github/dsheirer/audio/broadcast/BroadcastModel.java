@@ -72,6 +72,7 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
     private transient BroadcastEventListener mBroadcastEventListener = new BroadcastEventListener();
     private UserPreferences mUserPreferences;
     private BooleanSupplier mNetworkAccess = () -> false;
+    private P25ReflectorBroadcaster.AliasDirectory mAliasDirectory;
     private volatile List<P25ReflectorBroadcaster> mReflectors = List.of();
     private volatile boolean mClosed;
     private volatile boolean mCleanupFailed;
@@ -363,6 +364,10 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
     }
 
     public void setNetworkAccess(BooleanSupplier networkAccess) { mNetworkAccess = networkAccess; }
+    public void setReflectorAliasDirectory(P25ReflectorBroadcaster.AliasDirectory directory)
+    {
+        mAliasDirectory = directory;
+    }
 
     boolean acceptsRecordings(BroadcastChannel route)
     {
@@ -477,7 +482,8 @@ public class BroadcastModel implements Listener<AudioRecording>, SiteMetadataLis
      */
     protected AbstractAudioBroadcaster<?> createAudioBroadcaster(BroadcastConfiguration broadcastConfiguration)
     {
-        return BroadcastFactory.getBroadcaster(broadcastConfiguration, mAliasModel, mUserPreferences, mNetworkAccess);
+        return BroadcastFactory.getBroadcaster(broadcastConfiguration, mAliasModel, mUserPreferences, mNetworkAccess,
+            mAliasDirectory);
     }
 
     /**

@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.dsheirer.module.decode.p25.reference.Vendor;
 import io.github.dsheirer.audio.call.CallEncryptionState;
 import io.github.dsheirer.identifier.Form;
+import io.github.dsheirer.identifier.alias.TalkerAliasText;
 import io.github.dsheirer.channel.ChannelAdministrationService;
 import io.github.dsheirer.database.SdrTrunkDatabase;
 import io.github.dsheirer.database.SdrTrunkDatabasePath;
@@ -3568,6 +3569,78 @@ class StatsWebDatabase
                 row.put("observed_on", null);
             }
         }
+    }
+
+    /** The reflector carries a local radio number only. Never flatten a foreign subscriber or reuse a past WUID. */
+    Map<String,Object> p25ReflectorAliases(String channelConfigurationId, long aliasListId)
+    {
+        return readSnapshot(connection -> {
+            List<Map<String,Object>> systems = queryRows(connection, """
+                SELECT system.id, system.system_key, system.p25_wacn, system.p25_system_id
+                FROM configured_channel config
+                JOIN alias_list list ON list.id = config.alias_list_id AND list.family = 'P25'
+                JOIN receiver_channel channel ON channel.configuration_id = config.configuration_id
+                JOIN radio_system system ON system.id = channel.radio_system_id AND system.protocol_code = 1
+                WHERE config.configuration_id = ? AND config.alias_list_id = ?
+                  AND config.decoder_type IN ('P25_PHASE1', 'P25_PHASE2', 'P25_CONVENTIONAL')
+                """, channelConfigurationId, aliasListId);
+            if(systems.isEmpty())
+            {
+                return Map.of("system", "", "aliases", Map.of());
+            }
+
+            Map<String,Object> system = systems.getFirst();
+            Map<String,String> aliases = new LinkedHashMap<>();
+            forEachRow(connection, """
+                SELECT value AS radio, name FROM alias
+                WHERE alias_list_id = ? AND matcher_type = 'RADIO_ID' AND protocol IN ('APCO25', 'APCO25_PHASE2')
+                UNION ALL
+                SELECT subscriber.subscriber_id, definition.name
+                FROM alias definition
+                JOIN alias_p25_subscriber_identity link ON link.alias_id = definition.id
+                JOIN configured_p25_subscriber_identity subscriber ON subscriber.id = link.p25_subscriber_identity_id
+                WHERE definition.alias_list_id = ? AND definition.matcher_type = 'P25_SUBSCRIBER_IDENTITY'
+                  AND subscriber.home_wacn = ? AND subscriber.home_system_id = ?
+                """, row -> {
+                    String name = reflectorRadioName(row);
+                    if(name != null)
+                    {
+                        // Conflicting exact matchers cannot be resolved by a later observation.
+                        aliases.merge(row.get("radio").toString(), name, (first, next) -> first.equals(next) ? first : "");
+                    }
+                }, aliasListId, aliasListId, system.get("p25_wacn"), system.get("p25_system_id"));
+
+            // The summary already retains the latest OTA name per system, home tuple and radio.
+            forEachRow(connection, """
+                SELECT identity_id AS radio, last_talker_alias AS name
+                FROM radio_system_identity_summary
+                WHERE radio_system_id = ? AND identity_kind_code = 2 AND home_wacn = ? AND home_system_id = ?
+                  AND last_talker_alias IS NOT NULL
+                """, row -> {
+                    String name = reflectorRadioName(row);
+                    if(name != null)
+                    {
+                        aliases.putIfAbsent(row.get("radio").toString(), name);
+                    }
+                }, system.get("id"), system.get("p25_wacn"), system.get("p25_system_id"));
+            aliases.values().removeIf(String::isEmpty);
+            return Map.of("system", system.get("system_key"), "aliases", aliases);
+        });
+    }
+
+    private static String reflectorRadioName(Map<String,Object> row)
+    {
+        long radio = number(row.get("radio"));
+        String raw = textValue(row.get("name"));
+        String name = raw.strip();
+        if(radio < 1 || radio > 0xFFFFFB || name.isBlank() || name.equals(Long.toString(radio)) ||
+            name.codePointCount(0, name.length()) > TalkerAliasText.MAX_CODE_POINTS ||
+            raw.codePoints().anyMatch(Character::isISOControl) ||
+            name.equalsIgnoreCase("Radio " + radio) || name.equalsIgnoreCase("RID " + radio))
+        {
+            return null;
+        }
+        return name;
     }
 
     Map<String,Object> radioSystemTalkerAliases(String radioSystemKey, StatsRequest request)

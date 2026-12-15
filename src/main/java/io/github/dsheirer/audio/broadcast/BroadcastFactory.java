@@ -61,12 +61,13 @@ public class BroadcastFactory
      * @return configured broadcaster or null
      */
     public static AbstractAudioBroadcaster getBroadcaster(BroadcastConfiguration configuration, AliasModel aliasModel,
-                                                          UserPreferences userPreferences, BooleanSupplier networkAccess)
+                                                          UserPreferences userPreferences, BooleanSupplier networkAccess,
+                                                          P25ReflectorBroadcaster.AliasDirectory aliasDirectory)
     {
         if(configuration != null)
         {
             if(configuration instanceof P25ReflectorConfiguration reflector)
-                return new P25ReflectorBroadcaster(reflector, networkAccess);
+                return new P25ReflectorBroadcaster(reflector, networkAccess, aliasDirectory);
 
             InputAudioFormat inputAudioFormat = userPreferences.getMP3Preference().getAudioSampleRate();
             MP3Setting mp3Setting = userPreferences.getMP3Preference().getMP3Setting();
