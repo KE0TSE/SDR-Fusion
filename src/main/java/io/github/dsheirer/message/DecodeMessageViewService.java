@@ -1224,11 +1224,13 @@ public class DecodeMessageViewService implements AutoCloseable
         long timestamp = timestamp(message);
         ProtocolInfo protocol = protocol(message);
         MessageFilterCatalog.Match match = classifier.classify(message);
+        boolean valid = valid(message);
+        boolean frameValid = message instanceof TDULCMessage tdulc ? tdulc.hasValidFrame() : valid;
         return new MessageView(scope.configurationId() + "/" + scope.frequencyHz() + "/" + bindingSequence + "/" +
             messageId(message, timestamp), timestamp, protocol.display(), timeslot(message),
-            valid(message), match != null ? match.filterKey() : "", match != null ? match.filterLabel() : "Unknown",
+            valid, match != null ? match.filterKey() : "", match != null ? match.filterLabel() : "Unknown",
             text(message), scope.configurationId(), bounded(channelName, TEXT_MAXIMUM_LENGTH), scope.frequencyHz(),
-            sourceGeneration, bindingSequence, frameValid(message), linkControlValid(message));
+            sourceGeneration, bindingSequence, frameValid, linkControlValid(message));
     }
 
     private static String messageId(IMessage message, long timestamp)
@@ -1276,19 +1278,6 @@ public class DecodeMessageViewService implements AutoCloseable
     }
 
     private static boolean valid(IMessage message)
-    {
-        try
-        {
-            return frameValid(message) && (!(message instanceof TDULCMessage) ||
-                Boolean.TRUE.equals(linkControlValid(message)));
-        }
-        catch(RuntimeException _)
-        {
-            return false;
-        }
-    }
-
-    private static boolean frameValid(IMessage message)
     {
         try { return message.isValid(); }
         catch(RuntimeException ignored) { return false; }

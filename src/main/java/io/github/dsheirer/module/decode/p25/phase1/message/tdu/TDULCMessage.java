@@ -77,14 +77,17 @@ public class TDULCMessage extends P25P1Message implements IFrequencyBandReceiver
         return P25P1DataUnitID.TERMINATOR_DATA_UNIT_LINK_CONTROL;
     }
 
-    /**
-     * Indicates if the link control word passed Reed-Solomon error detection and correction.  Decodes the link control
-     * word when it's not already decoded.
-     */
+    /** The frame's own validity flag, independent of the embedded link control word. */
+    public boolean hasValidFrame()
+    {
+        return super.isValid();
+    }
+
+    /** A terminator requires both a valid frame and a valid link control word. */
     @Override
     public boolean isValid()
     {
-        return super.isValid() && getLinkControlWord().isValid();
+        return hasValidFrame() && getLinkControlWord().isValid();
     }
 
     public LinkControlWord getLinkControlWord()

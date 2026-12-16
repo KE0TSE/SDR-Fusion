@@ -57,10 +57,11 @@ class DecodeMessageViewServiceTest
             var lc = new io.github.dsheirer.module.decode.p25.phase1.message.lc.motorola.LCMotorolaBaseStationId(
                 io.github.dsheirer.bits.CorrectedBinaryMessage.loadHex("0590B20A1928820000"));
             lc.setValid(false);
-            source.receive(new io.github.dsheirer.module.decode.p25.phase1.message.tdu.TDULCMessage(
+            var terminator = new io.github.dsheirer.module.decode.p25.phase1.message.tdu.TDULCMessage(
                 new io.github.dsheirer.bits.CorrectedBinaryMessage(288), 1, 1000L) {
                 @Override public io.github.dsheirer.module.decode.p25.phase1.message.lc.LinkControlWord getLinkControlWord() { return lc; }
-            });
+            };
+            source.receive(terminator);
             var view = session.poll(2, TimeUnit.SECONDS);
             assertTrue(view.frameValid()); assertFalse(view.valid()); assertEquals(false, view.linkControlValid());
             source.receive(new io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message(
@@ -69,6 +70,21 @@ class DecodeMessageViewServiceTest
             });
             view = session.poll(2, TimeUnit.SECONDS);
             assertTrue(view.frameValid()); assertTrue(view.valid()); assertEquals(false, view.linkControlValid());
+
+            lc.setValid(true);
+            terminator.setValid(false);
+            source.receive(terminator);
+            view = session.poll(2, TimeUnit.SECONDS);
+            assertFalse(view.frameValid());
+            assertFalse(view.valid());
+            assertTrue(view.linkControlValid());
+
+            terminator.setValid(true);
+            source.receive(terminator);
+            view = session.poll(2, TimeUnit.SECONDS);
+            assertTrue(view.frameValid());
+            assertTrue(view.valid());
+            assertTrue(view.linkControlValid());
         }
     }
 
