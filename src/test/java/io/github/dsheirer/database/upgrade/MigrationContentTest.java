@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -475,10 +476,7 @@ class MigrationContentTest
     {
         assertEquals(currentRoleFingerprint(connection), SqliteSchemaValidator.fingerprint(connection));
         DatabaseFormatCatalog.requireCurrent(connection);
-        assertEquals(1, scalar(connection, "SELECT count(*) FROM application_settings " +
-            "WHERE key='receiver.nicknames' AND settings_json='{}'"));
-        assertEquals(1, scalar(connection, "SELECT count(*) FROM application_settings " +
-            "WHERE key='voice.encryption_keys' AND settings_json='[]' AND typeof(updated_at_ms)='integer' AND updated_at_ms>0"));
+        CurrentFormatTestDatabase.verifiedAddedSettings(connection, 61);
         for(String table: CurrentDatabaseDerivedStateRepair.REPRODUCIBLE_TABLES)
             if(!table.equals("alias_activity_summary")) assertEquals(0, count(connection, table), table);
         assertEquals(0, count(connection, "alias_list_analog_activity_summary"));
@@ -537,6 +535,9 @@ class MigrationContentTest
         {
             // These comparisons follow the full-current route; frozen rollback snapshots keep their exact tables.
             if(convertedFields && CurrentFormatTestDatabase.replacedNotificationTable(table)) continue;
+            // The format 60 and 61 fixtures predate the same required settings.
+            Set<String> addedSettings = convertedFields && table.equals("application_settings") ?
+                CurrentFormatTestDatabase.verifiedAddedSettings(connection, 61) : Set.of();
             List<String> values = new ArrayList<>();
             try(var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT * FROM \"" + table + "\""))
             {
@@ -545,9 +546,7 @@ class MigrationContentTest
                     if(convertedFields && CurrentFormatTestDatabase.retiredNotificationRow(table, rows)) continue;
                     if(convertedFields && CurrentFormatTestDatabase.addedMessageDefinition(table, rows)) continue;
                     if(convertedFields && table.equals("application_settings") &&
-                        (rows.getString("key").equals("setup_wizard") ||
-                            rows.getString("key").equals("receiver.nicknames") && rows.getString("settings_json").equals("{}") ||
-                            rows.getString("key").equals("voice.encryption_keys") && rows.getString("settings_json").equals("[]"))) continue;
+                        (rows.getString("key").equals("setup_wizard") || addedSettings.contains(rows.getString("key")))) continue;
                     List<String> fields = new ArrayList<>();
                     for(int index = 1; index <= rows.getMetaData().getColumnCount(); index++)
                     {
