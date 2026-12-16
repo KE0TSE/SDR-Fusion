@@ -215,14 +215,6 @@ class NightlyFormat20ToCurrentMigrationTest
         {
             assertEquals(DatabaseFormatCatalog.CURRENT_VERSION, DatabaseFormatCatalog.requireCurrent(connection).version());
             assertEquals(DatabaseFormatCatalog.current().fingerprint(), SqliteSchemaValidator.fingerprint(connection));
-            assertEquals("1", scalar(connection, "SELECT count(*) FROM application_settings WHERE key='receiver.nicknames'"));
-            assertEquals("{}", scalar(connection, "SELECT settings_json FROM application_settings WHERE key='receiver.nicknames'"));
-            assertTrue(Long.parseLong(scalar(connection,
-                "SELECT updated_at_ms FROM application_settings WHERE key='receiver.nicknames'")) > 0);
-            assertEquals("[]", scalar(connection,
-                "SELECT settings_json FROM application_settings WHERE key='voice.encryption_keys'"));
-            assertTrue(Long.parseLong(scalar(connection,
-                "SELECT updated_at_ms FROM application_settings WHERE key='voice.encryption_keys'")) > 0);
             assertEquals(before.contents(), tableContents(connection, before.columns(), true),
                 "Valid configuration, aliases, credentials, activity, relationships or allocators changed");
             assertEquals("3", scalar(connection, "SELECT count(*) FROM application_settings " +
@@ -313,6 +305,9 @@ class NightlyFormat20ToCurrentMigrationTest
     private static Map<String,TableContents> tableContents(Connection connection, Map<String,List<String>> tables,
                                                          boolean excludeCurrentDefaults) throws Exception
     {
+        String addedSettings = excludeCurrentDefaults ?
+            " AND key NOT IN ('alerts.notification.connectors','" +
+                String.join("','", CurrentFormatTestDatabase.verifiedAddedSettings(connection, 20)) + "')" : "";
         Map<String,TableContents> contents = new LinkedHashMap<>();
         for(var table: tables.entrySet())
         {
@@ -328,8 +323,7 @@ class NightlyFormat20ToCurrentMigrationTest
                 case "database_metadata" -> " WHERE key NOT IN ('database_format_version'," +
                     "'database_role','configuration_history_pair_id')";
                 case "application_settings" -> " WHERE key NOT IN " +
-                    "('setup_wizard','remote.links','audio.paging_tones','alert.configuration')" +
-                    (excludeCurrentDefaults ? " AND key NOT IN ('receiver.nicknames','voice.encryption_keys','alerts.notification.connectors')" : "");
+                    "('setup_wizard','remote.links','audio.paging_tones','alert.configuration')" + addedSettings;
                 // New tables may acquire their own allocator. Every original table's high-water mark must survive.
                 case "sqlite_sequence" -> " WHERE name IN (" + tables.keySet().stream()
                     .map(name -> "'" + name + "'").collect(java.util.stream.Collectors.joining(",")) + ")";
