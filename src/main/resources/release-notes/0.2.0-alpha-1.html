@@ -1,0 +1,7 @@
+<h1>MM ComTech SDR 0.2 Alpha 1</h1>
+<h2>What</h2><p>This Windows x64 prerelease introduces independent update discovery for MM ComTech SDR and continues the branding work on the inherited SDRTrunk VCE receiver. It is intended for early testing, not production deployment.</p>
+<h2>Added</h2><p>The original Mountain Man ComTech logo is now available to desktop windows and supported taskbars. GitHub release automation packages the application with its Java runtime and publishes a SHA-256 checksum for the archive.</p>
+<h2>Changed</h2><p>Update discovery now points to the MM ComTech SDR repository and uses an independent Alpha build number. The release page provides a manual download; automatic installation is not included.</p>
+<h2>Fixed</h2><p>The update manifest validator rejects release links pointing to the upstream project. The desktop icon resource test now includes the new artwork.</p>
+<h2>Removed</h2><p>No scanner or decoder functionality has intentionally been removed. The upstream update endpoints are no longer used by the updated checker.</p>
+<h2>Before You Upgrade</h2><p>Back up your current installation and data before testing. Extract into a separate folder and stop the previous application before opening the new version. Configuration migration and automatic installation have not been validated. The Windows package uses a test radio-system catalog, and other operating systems have not been tested. Existing receiver functions and both RTL-SDR tuners require regression testing.</p>
