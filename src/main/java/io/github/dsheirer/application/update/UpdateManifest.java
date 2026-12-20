@@ -88,9 +88,9 @@ record UpdateManifest(int format, String track, long build, String version, URI 
         if(!"https".equalsIgnoreCase(releaseUri.getScheme()) ||
             !"github.com".equalsIgnoreCase(releaseUri.getHost()) ||
             releaseUri.getPath() == null ||
-            !releaseUri.getPath().startsWith("/tylerwatt12/sdrtrunk-vce/releases/"))
+            !releaseUri.getPath().startsWith("/KE0TSE/SDR-Fusion/releases/"))
         {
-            throw new IOException("Update manifest release URL is not an allowed VCE release page");
+            throw new IOException("Update manifest release URL is not an allowed MM ComTech SDR release page");
         }
 
         return new UpdateManifest(format, track, build, version, releaseUri);

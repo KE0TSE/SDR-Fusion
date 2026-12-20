@@ -21,9 +21,9 @@ public class UpdateCheckService
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
     private static final Map<String, URI> MANIFEST_URIS = Map.of(
-        "alpha", URI.create("https://raw.githubusercontent.com/tylerwatt12/sdrtrunk-vce/" +
-            "release/0.6.2-alpha/.github/update.properties"),
-        "nightly", URI.create("https://github.com/tylerwatt12/sdrtrunk-vce/" +
+        "alpha", URI.create("https://raw.githubusercontent.com/KE0TSE/SDR-Fusion/" +
+            "develop/.github/mm-comtech-alpha-update.properties"),
+        "nightly", URI.create("https://github.com/KE0TSE/SDR-Fusion/" +
             "releases/download/nightly/update.properties"));
     private final HttpClient mHttpClient;
     private final String mTrack;
@@ -54,7 +54,7 @@ public class UpdateCheckService
             HttpRequest request = HttpRequest.newBuilder(manifestUri(mTrack))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Accept", "text/plain")
-                .header("User-Agent", "sdrtrunk-vce-update-check")
+                .header("User-Agent", "mm-comtech-sdr-update-check")
                 .GET()
                 .build();
             HttpResponse<String> response = mHttpClient.send(request, HttpResponse.BodyHandlers.ofString());

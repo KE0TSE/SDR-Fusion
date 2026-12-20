@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 class UpdateManifestTest
 {
-    private static final String RELEASE_URL = "https://github.com/tylerwatt12/sdrtrunk-vce/releases/tag/test";
+    private static final String RELEASE_URL = "https://github.com/KE0TSE/SDR-Fusion/releases/tag/test";
 
     @Test
     void parsesMinimalManifest() throws Exception
@@ -47,7 +47,15 @@ class UpdateManifestTest
                 "url=https://example.com/releases/test"));
         assertThrows(IOException.class, () ->
             UpdateManifest.parse("format=2\ntrack=nightly\nbuild=2\nversion=test\nurl=" +
-                "https://github.com/tylerwatt12/sdrtrunk-vce/releases-elsewhere/test"));
+                "https://github.com/KE0TSE/SDR-Fusion/releases-elsewhere/test"));
+    }
+
+    @Test
+    void rejectsUpstreamRelease()
+    {
+        assertThrows(IOException.class, () ->
+            UpdateManifest.parse("format=2\ntrack=alpha\nbuild=2\nversion=test\nurl=" +
+                "https://github.com/tylerwatt12/sdrtrunk-vce/releases/tag/test"));
     }
 
     @Test
@@ -82,10 +90,10 @@ class UpdateManifestTest
     @Test
     void usesFixedManifestLocationForEachSupportedTrack()
     {
-        assertEquals("https://raw.githubusercontent.com/tylerwatt12/sdrtrunk-vce/" +
-                "release/0.6.2-alpha/.github/update.properties",
+        assertEquals("https://raw.githubusercontent.com/KE0TSE/SDR-Fusion/" +
+                "develop/.github/mm-comtech-alpha-update.properties",
             UpdateCheckService.manifestUri("alpha").toString());
-        assertEquals("https://github.com/tylerwatt12/sdrtrunk-vce/releases/download/nightly/update.properties",
+        assertEquals("https://github.com/KE0TSE/SDR-Fusion/releases/download/nightly/update.properties",
             UpdateCheckService.manifestUri("nightly").toString());
         assertThrows(IllegalArgumentException.class, () -> UpdateCheckService.manifestUri("main"));
         assertThrows(IllegalArgumentException.class, () -> UpdateCheckService.manifestUri("webfirst"));
