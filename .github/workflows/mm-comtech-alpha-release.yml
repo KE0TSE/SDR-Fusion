@@ -1,0 +1,52 @@
+name: MM ComTech Alpha Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: mm-comtech-alpha-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VERSION: 0.2.0-alpha-1
+      UPDATE_BUILD: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: liberica
+          java-package: jdk+fx
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Verify and package
+        shell: bash
+        run: |
+          ./gradlew --no-configuration-cache clean test --tests 'io.github.dsheirer.application.update.UpdateManifestTest' --tests 'io.github.dsheirer.gui.ApplicationIconTest' runtimeZipWindowsX86_64 -PprojectVersion="$VERSION" -PupdateTrack=alpha -PupdateBuild="$UPDATE_BUILD" -PbuildCommit="$GITHUB_SHA" -PradioSystemCatalogFile=src/test/resources/radio-systems/dsdplus-fixture.networks
+      - name: Publish prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp build/image/*.zip "release-assets/MM-ComTech-SDR-Windows-x64-$VERSION.zip"
+          (cd release-assets && sha256sum *.zip > SHA256SUMS.txt)
+          gh release create "v$VERSION" release-assets/* --target "$GITHUB_SHA" --prerelease --title "MM ComTech SDR $VERSION" --notes-file "src/main/resources/release-notes/$VERSION.html"
+      - name: Publish update manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin develop
+          git checkout -B develop origin/develop
+          printf 'format=2\ntrack=alpha\nbuild=%s\nversion=%s\nurl=https://github.com/KE0TSE/SDR-Fusion/releases/tag/v%s\n' "$UPDATE_BUILD" "$VERSION" "$VERSION" > .github/mm-comtech-alpha-update.properties
+          git add .github/mm-comtech-alpha-update.properties
+          git commit -m "Publish Alpha update manifest for $VERSION"
+          git push origin develop
