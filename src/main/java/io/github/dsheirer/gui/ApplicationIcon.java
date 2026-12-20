@@ -37,7 +37,7 @@ import org.slf4j.LoggerFactory;
 public final class ApplicationIcon
 {
     private static final Logger mLog = LoggerFactory.getLogger(ApplicationIcon.class);
-    private static final String ICON_RESOURCE = "/images/app/vce-app-icon.png";
+    private static final String ICON_RESOURCE = "/images/app/mm-comtech-logo.png";
     private static BufferedImage sBufferedImage;
     private static Image sFxImage;
 

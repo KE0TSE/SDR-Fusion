@@ -21,14 +21,22 @@ import org.junit.jupiter.api.Test;
 
 class ApplicationIconTest
 {
-    private static final String PNG_RESOURCE = "/images/app/vce-app-icon.png";
+    private static final String PNG_RESOURCE = "/images/app/mm-comtech-logo.png";
+    private static final String LEGACY_PNG_RESOURCE = "/images/app/vce-app-icon.png";
     private static final String SVG_RESOURCE = "/images/app/vce-app-icon.svg";
     private static final String WORDMARK_RESOURCE = "/images/app/vce-wordmark.png";
 
     @Test
     void vceApplicationIconResourcesAreUsable() throws Exception
     {
-        URL png = ApplicationIcon.class.getResource(PNG_RESOURCE);
+        URL branded = ApplicationIcon.class.getResource(PNG_RESOURCE);
+        assertNotNull(branded, PNG_RESOURCE);
+        BufferedImage logo = ImageIO.read(branded);
+        assertNotNull(logo);
+        assertEquals(logo.getWidth(), logo.getHeight());
+        assertVisiblePixels(logo, false);
+
+        URL png = ApplicationIcon.class.getResource(LEGACY_PNG_RESOURCE);
         assertNotNull(png, PNG_RESOURCE);
 
         try(InputStream input = png.openStream())
