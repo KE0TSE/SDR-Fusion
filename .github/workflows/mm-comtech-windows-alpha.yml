@@ -22,7 +22,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Build Windows x64 portable package
         shell: bash
-        run: ./gradlew --no-configuration-cache clean runtimeZipWindowsX86_64 -PprojectVersion=0.1.0-alpha -PupdateTrack=none -PupdateBuild=0 -PradioSystemCatalogFile=src/test/resources/radio-systems/dsdplus-fixture.networks
+        run: ./gradlew --no-configuration-cache clean runtimeZipWindowsX86_64 -PprojectVersion=0.1.0-alpha-dev -PupdateTrack=none -PupdateBuild=0 -PradioSystemCatalogFile=src/test/resources/radio-systems/dsdplus-fixture.networks
       - uses: actions/upload-artifact@v7
         with:
           name: MM-ComTech-SDR-Windows-x64-alpha
