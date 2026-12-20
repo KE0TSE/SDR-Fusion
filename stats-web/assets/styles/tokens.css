@@ -753,3 +753,15 @@
   --primary-control-hover: oklch(84% 0.08 var(--theme-hue));
   --primary-control-ink: oklch(25% 0.008 var(--theme-chrome-hue));
 }
+
+/* MM ComTech default dark palette; custom hue and semantic status colors remain independent. */
+:root[data-theme="dark"]:not([data-custom-hue]) {
+  --bg: #0b121e;
+  --surface: #142031;
+  --surface-2: #1c293b;
+  --accent: #ffb454;
+  --accent-soft: #49321e;
+  --primary-control-ink: #201407;
+  --header-nav-active: #ffb454;
+  --focus-ring: #ffc477;
+}
