@@ -12,8 +12,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      VERSION: 0.2.0-alpha-1
-      UPDATE_BUILD: '1'
+      VERSION: 0.2.0-alpha-2
+      UPDATE_BUILD: '2'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
